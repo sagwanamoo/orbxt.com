@@ -1,0 +1,107 @@
+:root {
+  color-scheme: dark;
+  background: #090812;
+}
+
+body { margin: 0; }
+
+#viewport {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+}
+
+#viewport.can-select { cursor: pointer; }
+#viewport:active { cursor: grabbing; }
+
+#viewport:focus-visible {
+  outline: 1px solid #63728b;
+  outline-offset: -2px;
+}
+
+#viewport canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+#ascii {
+  filter: drop-shadow(0 0 1.2px #8584bb4d);
+}
+
+.site-footer {
+  position: fixed;
+  inset: auto 52px max(14px, env(safe-area-inset-bottom)) 52px;
+  color: #504e60;
+  font: .75rem/1.4 system-ui, sans-serif;
+  text-align: center;
+  pointer-events: none;
+}
+
+.site-footer a {
+  display: inline-block;
+  margin-block: -6px;
+  padding-block: 6px;
+  color: inherit;
+  pointer-events: auto;
+  text-underline-offset: .16em;
+}
+
+.site-footer a:is(:hover, :focus-visible) {
+  color: #a3a0b9;
+}
+
+.screen-reader-only,
+#body-picker:not(:focus-within) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+#body-picker:focus-within {
+  position: fixed;
+  inset: auto auto max(12px, env(safe-area-inset-bottom)) 12px;
+  max-width: calc(100% - 76px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  background: #13121f;
+  border: 1px solid #55536a;
+  border-radius: 6px;
+  color: #e7e5f2;
+  font: 1rem system-ui, sans-serif;
+}
+
+#body-picker select,
+#body-picker button {
+  font: inherit;
+}
+
+#body-picker select {
+  min-width: 0;
+}
+
+.credits-link {
+  position: fixed;
+  inset: auto max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) auto;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: #a3a0b9;
+  font: 1.125rem system-ui, sans-serif;
+  text-decoration: none;
+}
+
+.credits-link:hover,
+.credits-link:focus-visible {
+  color: #eeeaf9;
+}
