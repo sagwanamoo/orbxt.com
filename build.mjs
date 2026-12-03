@@ -4,7 +4,7 @@ import { surfaceSources } from "./globes.js";
 const root = new URL("./", import.meta.url);
 const load = (path) => readFile(new URL(path, root), "utf8");
 const [html, credits, styles, ...modules] = await Promise.all(
-  ["index.html", "credits.html", "styles.css", "astronomy.js", "satellites.js", "globes.js", "ascii.js", "scene.js", "app.js"].map(load),
+  ["index.html", "credits.html", "styles.css", "astronomy.js", "satellites.js", "globes.js", "ascii.js", "scene.js", "spaceplane.js", "flight-controls.js", "flight.js", "app.js"].map(load),
 );
 const offlineOnly = process.argv.includes("--offline");
 

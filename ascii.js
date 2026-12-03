@@ -1,7 +1,15 @@
 import { turn } from "./astronomy.js";
 import { saturnRingRadius } from "./globes.js";
 
-const surfaceGlyphs = ".,:;i1rsh3SXHAMW%@#";
+export const surfaceGlyphs = ".,:;i1rsh3SXHAMW%@#";
+
+export function flightProjectionDepth(right, up, forward, weight) {
+  if (!weight || forward <= 0) return forward;
+  // Stereographic projection preserves local shape and limits edge stretch.
+  const distance = Math.hypot(right, up, forward);
+  return forward + weight * (distance - forward) / 2;
+}
+
 const saturnGlyphs = " .:+*oO@";
 const ringGlyphs = " .:+*o";
 const bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
@@ -19,8 +27,18 @@ const outlinedMoonFlag = 8192;
 const shades = [];
 const shadeChannel = (value) => Math.min(31, Math.max(0, Math.round(value / 8)));
 
-function luminance(red, green, blue) {
+export function luminance(red, green, blue) {
   return red * .213 + green * .715 + blue * .072;
+}
+
+export function asciiGrid(width, height) {
+  const fontSize = width < 620 ? 7.7 : width > 1700 ? 11 : 9.7;
+  const columns = Math.max(1, Math.floor(width / (fontSize * .62)));
+  const rows = Math.max(1, Math.floor(height / (fontSize * 1.12)));
+  return {
+    font: `650 ${fontSize}px ui-monospace, Menlo, Consolas, monospace`,
+    columns, rows, cellWidth: width / columns, cellHeight: height / rows,
+  };
 }
 
 const tints = planetTints.map((rgb) => rgb && { rgb, light: luminance(...rgb) });
@@ -126,6 +144,13 @@ export function createAsciiSky(canvas) {
   let dpr = 1;
   let lastYaw;
   let lastElevation;
+  let lastRoll;
+  let lastFocal;
+  let lastPerspective;
+  let lastPanX;
+  let lastPanY;
+  let lastDustOrigin;
+  let lastDust = 0;
 
   function resize(viewWidth, viewHeight, pixelRatio) {
     width = viewWidth;
@@ -141,23 +166,63 @@ export function createAsciiSky(canvas) {
     lastYaw = undefined;
   }
 
-  function draw(view, { yaw, elevation }) {
-    if (yaw === lastYaw && elevation === lastElevation) return;
+  function draw(view, { yaw, elevation, panX, panY, flightPosition, flightDust = 0 }, roll, reducedMotion, focal, perspective) {
+    const dust = reducedMotion ? 0 : flightDust;
+    const dustOrigin = dust > 0 ? flightPosition : undefined;
+    if (yaw === lastYaw && elevation === lastElevation && roll === lastRoll && focal === lastFocal
+      && perspective === lastPerspective && panX === lastPanX && panY === lastPanY
+      && dustOrigin === lastDustOrigin && dust === lastDust) return;
     lastYaw = yaw;
     lastElevation = elevation;
+    lastRoll = roll;
+    lastFocal = focal;
+    lastPerspective = perspective;
+    lastPanX = panX;
+    lastPanY = panY;
+    lastDustOrigin = dustOrigin;
+    lastDust = dust;
     sky.clearRect(0, 0, width, height);
-    const focal = Math.max(width, height) * .58;
     for (const { direction, ink, glyph } of stars) {
       const [right, up, depth] = view(direction);
-      if (depth >= 0) continue;
-      // Project directions at infinity, with a fixed field of view.
-      const x = width / 2 - right * focal / depth;
-      const y = height / 2 + up * focal / depth;
+      const forward = flightProjectionDepth(right, up, -depth, perspective);
+      if (forward <= 0) continue;
+      const x = width / 2 + panX + right * focal / forward;
+      const y = height / 2 + panY - up * focal / forward;
       if (x < -4 || x > width + 4 || y < -4 || y > height + 4) continue;
       sky.fillStyle = ink;
       sky.shadowBlur = glyph === "+" ? 2 * dpr : 0;
       sky.fillText(glyph, x, y);
     }
+    if (dustOrigin) drawDust(view, dustOrigin, dust, focal, perspective);
+  }
+
+  function drawDust(view, origin, strength, focal, perspective) {
+    const spacing = 2.65;
+    const [cellX, cellY, cellZ] = origin.map((part) => Math.floor(part / spacing));
+    sky.shadowBlur = 0;
+    sky.fillStyle = "#b8d8e9";
+    for (let x = cellX - 4; x <= cellX + 4; x++) {
+      for (let y = cellY - 4; y <= cellY + 4; y++) {
+        for (let z = cellZ - 4; z <= cellZ + 4; z++) {
+          const seed = Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791);
+          const offset = [x, y, z].map((part, axis) =>
+            (part + (((seed >>> (axis * 10)) & 1023) + .5) / 1024) * spacing - origin[axis]);
+          const distance = Math.hypot(...offset);
+          if (distance > 10) continue;
+          const [right, up, depth] = view(offset);
+          const forward = flightProjectionDepth(right, up, -depth, perspective);
+          if (forward <= .55) continue;
+          const screenX = width / 2 + right * focal / forward;
+          const screenY = height / 2 - up * focal / forward;
+          if (screenX < 0 || screenX > width || screenY < 0 || screenY > height) continue;
+          const near = Math.min(1, (forward - .55) / 1.1);
+          const far = Math.min(1, (10 - distance) / 3.5);
+          sky.globalAlpha = strength * near * far * .48;
+          sky.fillText(distance < 3 ? "+" : distance < 6 ? ":" : ".", screenX, screenY);
+        }
+      }
+    }
+    sky.globalAlpha = 1;
   }
 
   return { resize, draw };
@@ -200,6 +265,7 @@ export function createAsciiRenderer(canvas) {
   let bodyGuides;
   let orbitGaps;
   let bodyTypes;
+  let bodyDepths;
   let saturnRings;
   let previous;
   let next;
@@ -209,11 +275,8 @@ export function createAsciiRenderer(canvas) {
   function resize(viewWidth, viewHeight, dpr) {
     width = viewWidth;
     height = viewHeight;
-    const fontSize = width < 620 ? 7.7 : width > 1700 ? 11 : 9.7;
-    columns = Math.max(1, Math.floor(width / (fontSize * .62)));
-    rows = Math.max(1, Math.floor(height / (fontSize * 1.12)));
-    cellWidth = width / columns;
-    cellHeight = height / rows;
+    const grid = asciiGrid(width, height);
+    ({ columns, rows, cellWidth, cellHeight } = grid);
     sampleWidth = columns * sampleSize;
     sampleHeight = rows * sampleSize;
     const cellCount = columns * rows;
@@ -222,6 +285,7 @@ export function createAsciiRenderer(canvas) {
     bodyGuides = new Uint32Array(cellCount);
     orbitGaps = new Uint8Array(cellCount);
     bodyTypes = new Uint8Array(cellCount);
+    bodyDepths = new Float32Array(cellCount).fill(-Infinity);
     saturnRings = new Uint8Array(cellCount);
     previous = new Uint32Array(cellCount);
     next = new Uint32Array(cellCount);
@@ -232,7 +296,7 @@ export function createAsciiRenderer(canvas) {
     canvas.width = Math.max(1, Math.round(width * dpr));
     canvas.height = Math.max(1, Math.round(height * dpr));
     output.setTransform(dpr, 0, 0, dpr, 0, 0);
-    output.font = `650 ${fontSize}px ui-monospace, Menlo, Consolas, monospace`;
+    output.font = grid.font;
     output.textAlign = "center";
     output.textBaseline = "middle";
     const glyph = output.measureText("o");
@@ -249,7 +313,7 @@ export function createAsciiRenderer(canvas) {
     return { sampleWidth, sampleHeight, pixels: new Uint8Array(sampleWidth * sampleHeight * 4) };
   }
 
-  function putBody([x, y], radius, type, opacity, light, flatLight) {
+  function putBody([x, y], radius, type, opacity, light, flatLight, depth) {
     if (opacity < .30) return;
     const isMoon = type === satelliteType;
     const gap = radius + cellWidth * (isMoon ? 1.05 : 1.75);
@@ -268,12 +332,18 @@ export function createAsciiRenderer(canvas) {
         const distance = dx * dx + dy * dy;
         const index = row * columns + col;
         if (distance <= gapSquared) orbitGaps[index] = 1;
-        if (distance <= diskSquared) bodyTypes[index] = type + 1;
+        if (distance <= diskSquared) {
+          const surface = depth ? depth.center + depth.radius * Math.sqrt(Math.max(0, 1 - distance / diskSquared)) : Infinity;
+          if (surface >= bodyDepths[index]) {
+            bodyTypes[index] = type + 1;
+            bodyDepths[index] = surface;
+          }
+        }
         else if (distance <= ringsSquared) saturnRings[index] = 1;
       }
     }
 
-    if (radius > cellWidth * (isMoon ? 1.18 : .90) || opacity < .42) return;
+    if ((depth && !isMoon) || radius > cellWidth * (isMoon ? 1.18 : .90) || opacity < .42) return;
     const col = Math.floor(x / cellWidth);
     const row = Math.floor(y / cellHeight);
     if (col >= 0 && col < columns && row >= 0 && row < rows) {
@@ -457,6 +527,7 @@ export function createAsciiRenderer(canvas) {
     bodyGuides.fill(0);
     orbitGaps.fill(0);
     bodyTypes.fill(0);
+    bodyDepths.fill(-Infinity);
     saturnRings.fill(0);
   }
 

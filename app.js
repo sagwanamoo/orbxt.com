@@ -1,6 +1,7 @@
 import { dayMs } from "./astronomy.js";
 import { satellites } from "./satellites.js";
 import { createScene } from "./scene.js";
+import { createFlight } from "./flight.js";
 
 const viewport = document.getElementById("viewport");
 const bodyPicker = document.getElementById("body-picker");
@@ -34,15 +35,32 @@ const curve = (from, to, amount) => from + (to - from) * amount;
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const minViewScale = .42;
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const flight = createFlight(viewport, scene, invalidate, (active) => {
+  bodyPicker.hidden = active;
+  viewport.classList.toggle("in-flight", active);
+  viewport.setAttribute("aria-describedby", active ? "flight-help" : "keyboard-help");
+  pointers.clear();
+  setHover();
+});
 let pendingFrame = 0;
 let transition;
 let headingInput;
 let framingInput;
 
+function launchFromEarth() {
+  flight.launch(scene.earthAt(Date.now() / dayMs));
+}
+
 function invalidate() {
   if (pendingFrame) return;
   pendingFrame = requestAnimationFrame((time) => {
     pendingFrame = 0;
+    if (flight.active) {
+      flight.advance(time);
+      scene.draw(Date.now() / dayMs, flight.camera(), time, reducedMotion.matches);
+      if (flight.draw()) invalidate();
+      return;
+    }
     advanceTransition(time);
     advanceCameraInput(time);
     const sceneMoving = scene.draw(Date.now() / dayMs, camera, time, reducedMotion.matches);
@@ -234,7 +252,7 @@ function pinchGeometry() {
 }
 
 viewport.addEventListener("pointerdown", (event) => {
-  if (event.button !== 0) return;
+  if (flight.active || event.button !== 0) return;
   setHover();
   viewport.setPointerCapture(event.pointerId);
   const point = pointerPoint(event);
@@ -250,6 +268,7 @@ viewport.addEventListener("pointerdown", (event) => {
 });
 
 viewport.addEventListener("pointermove", (event) => {
+  if (flight.active) return;
   const previous = pointers.get(event.pointerId);
   if (!previous) {
     if (event.pointerType !== "touch") setHover(bodyAtEvent(event));
@@ -293,15 +312,20 @@ viewport.addEventListener("pointerleave", () => setHover());
 
 viewport.addEventListener("wheel", (event) => {
   event.preventDefault();
-  setHover();
   const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1;
   const delta = clamp(event.deltaY * unit, -240, 240);
   const factor = Math.exp(-delta * .0026);
+  if (flight.active) {
+    flight.zoomBy(factor, reducedMotion.matches);
+    return;
+  }
+  setHover();
   // Trackpad pinch can arrive as a Ctrl+wheel event.
   zoomView(factor, event.ctrlKey ? pointerPoint(event) : undefined);
 }, { passive: false });
 
 viewport.addEventListener("keydown", (event) => {
+  if (flight.active) return;
   const directions = { ArrowLeft: [-.1, 0], ArrowRight: [.1, 0], ArrowUp: [0, -.1], ArrowDown: [0, .1] };
   if (Object.hasOwn(directions, event.key)) rotate(...directions[event.key]);
   else if (event.key === "+" || event.key === "=") zoomView(1.25);
@@ -312,11 +336,20 @@ viewport.addEventListener("keydown", (event) => {
   event.preventDefault();
 });
 
+window.addEventListener("keydown", (event) => {
+  if (event.code !== "KeyR" || event.repeat || event.ctrlKey || event.metaKey || event.altKey || event.target === bodySelect) return;
+  event.preventDefault();
+  launchFromEarth();
+});
+
 const observer = new ResizeObserver(() => {
   scene.resize();
+  flight.resize();
   invalidate();
 });
 observer.observe(viewport);
+scene.resize();
+launchFromEarth();
 
 setInterval(() => {
   if (!document.hidden) invalidate();

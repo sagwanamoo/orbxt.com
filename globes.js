@@ -80,6 +80,33 @@ uniform float uType;
 uniform float uPixel;
 uniform float uOpacity;
 uniform float uFlatLight;
+uniform float uLaunchAir;
+uniform bool uInverted;
+#ifdef SURFACE_DEPTH
+uniform vec2 uDepth;
+#endif
+
+void emitGlobe(vec4 color, float surfaceDepth) {
+#ifdef SURFACE_DEPTH
+  gl_FragDepthEXT = gl_FragCoord.z;
+  if (uDepth.y >= 0.) {
+    if (color.a < .004) discard;
+    gl_FragDepthEXT = clamp(uDepth.x - uDepth.y*surfaceDepth, 0., 1.);
+  }
+#endif
+  gl_FragColor = color;
+}
+
+vec4 globeWithAtmosphere(vec3 surface, float radius, float coverage) {
+  if (uLaunchAir <= 0.) return vec4(surface, coverage * uOpacity);
+  vec3 airColor = vec3(.35, .73, 1.);
+  float rim = uLaunchAir * .44 * smoothstep(.966, 1., radius);
+  float halo = uLaunchAir * .64 * exp(-max(0., radius - 1.) * 130.)
+    * (1. - smoothstep(1.016, 1.045, radius));
+  float alpha = coverage + halo * (1. - coverage);
+  vec3 color = mix(surface, airColor, rim) * coverage + airColor * halo * (1. - coverage);
+  return vec4(color / max(alpha, .0001), alpha * uOpacity);
+}
 
 float hash(vec2 p) {
   vec3 q = fract(vec3(p.xyx) * .1031);
@@ -219,7 +246,7 @@ vec4 saturnRings(float r, float edge) {
   return vec4(rgb, inner+bright+outside+thin) * grain;
 }
 
-vec4 renderSaturn(vec2 p, vec3 surface, float coverage) {
+vec4 renderSaturn(vec2 p, vec3 surface, float coverage, out float surfaceDepth) {
   vec4 ring = vec4(0.);
   float planeZ = -8.;
   float tilt = abs(uRingNormal.z);
@@ -283,12 +310,19 @@ vec4 renderSaturn(vec2 p, vec3 surface, float coverage) {
   vec3 color = planeZ > surface.z
     ? ring.rgb + cloud*coverage*(1.-ring.a)
     : cloud*coverage + ring.rgb*(1.-coverage);
+  surfaceDepth = ring.a > .04 && (coverage < .04 || planeZ > surface.z) ? planeZ : surface.z;
   return vec4(color/max(alpha,.0001), alpha*uOpacity);
 }
 
 void main() {
   vec2 p = vPosition;
   float r = length(p);
+  if (uInverted) {
+    // The body covers the outside of the circle when its limb wraps around the rear pole.
+    float edge = max(0., 2. - r);
+    p *= edge / max(r, .0001);
+    r = edge;
+  }
   float z = sqrt(max(0., 1.-dot(p,p)));
   vec3 normal = vec3(p, z);
   if (uType < .5) {
@@ -300,29 +334,31 @@ void main() {
     float brightness = clamp(grain * .79 + z * .49 - active * band * .24, 0., 1.);
     vec3 surface = mix(vec3(1., .30, .046), vec3(1., .94, .63), brightness);
     float halo = exp(-max(r-.96, 0.)*7.) * (1.-smoothstep(1.02, 1.8, r)) * .27;
-    gl_FragColor = vec4(mix(vec3(1., .42, .13), surface, rim), max(halo, rim) * uOpacity);
+    emitGlobe(vec4(mix(vec3(1., .42, .13), surface, rim), max(halo, rim) * uOpacity), z);
     return;
   }
 
   float coverage = 1.-smoothstep(1.-uPixel*.55, 1.+uPixel*.55, r);
-  if (uType > 5.5 && uType < 6.5) {
-    gl_FragColor = renderSaturn(p, normal, coverage);
+  if (uType > 5.5 && uType < 6.5 && !uInverted) {
+    float depth;
+    vec4 color = renderSaturn(p, normal, coverage, depth);
+    emitGlobe(color, depth);
     return;
   }
 
-  if (coverage <= 0.) {
-    gl_FragColor = vec4(0.);
+  if (coverage <= 0. && (uLaunchAir <= 0. || r > 1.045)) {
+    discard;
     return;
   }
   normal = normalize(normal);
   if (uSurfaceReady) {
-    gl_FragColor = vec4(shadeSurface(surfaceMapColor(normal), normal, 1.), coverage * uOpacity);
+    emitGlobe(globeWithAtmosphere(shadeSurface(surfaceMapColor(normal), normal, 1.), r, coverage), z);
     return;
   }
 
   vec3 local = normal * uSurfaceFrame;
   if (uType > 8.5) {
-    gl_FragColor = vec4(shadeSurface(moonTerrainColor(local), normal, 1.), coverage * uOpacity);
+    emitGlobe(vec4(shadeSurface(moonTerrainColor(local), normal, 1.), coverage * uOpacity), z);
     return;
   }
   vec2 seed = local.xy * 5. + local.z * vec2(2.6,-2.4) + vec2(uType*2., uType*4.);
@@ -360,7 +396,7 @@ void main() {
     color = mix(vec3(.75,.49,.25), vec3(1.,.91,.65), clouds);
   }
 
-  gl_FragColor = vec4(shadeSurface(color, normal, 1.), coverage * uOpacity);
+  emitGlobe(globeWithAtmosphere(shadeSurface(color, normal, 1.), r, coverage), z);
 }
 `;
 
@@ -378,9 +414,11 @@ export function createGlobeRenderer(canvas, assetsReady) {
   const gl = canvas.getContext("webgl", { alpha: true, antialias: false, premultipliedAlpha: true });
   if (!gl) return null;
 
+  const depthExtension = gl.getExtension("EXT_frag_depth");
+  const shaderPrefix = depthExtension ? "#extension GL_EXT_frag_depth : require\n#define SURFACE_DEPTH\n" : "";
   const program = gl.createProgram();
   gl.attachShader(program, compileShader(gl, gl.VERTEX_SHADER, vertexSource));
-  gl.attachShader(program, compileShader(gl, gl.FRAGMENT_SHADER, fragmentSource));
+  gl.attachShader(program, compileShader(gl, gl.FRAGMENT_SHADER, shaderPrefix + fragmentSource));
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
     throw new Error(gl.getProgramInfoLog(program));
@@ -396,7 +434,7 @@ export function createGlobeRenderer(canvas, assetsReady) {
   gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   const uniforms = Object.fromEntries(
     ["ClipBounds", "SurfaceBounds", "Color", "Light", "RingNormal", "Axis", "SurfaceFrame", "SurfaceMap",
-      "SurfaceReady", "MoonTerrain", "Type", "Pixel", "Opacity", "FlatLight"].map(
+      "SurfaceReady", "MoonTerrain", "Type", "Pixel", "Opacity", "FlatLight", "Depth", "LaunchAir", "Inverted"].map(
       (name) => [name, gl.getUniformLocation(program, "u" + name)],
     ),
   );
@@ -440,13 +478,16 @@ export function createGlobeRenderer(canvas, assetsReady) {
 
   return {
     prepareSurface,
+    surfaceDepth: Boolean(depthExtension),
     isLost: () => gl.isContextLost(),
     dispose() {
       disposed = true;
     },
-    clear() {
+    clear(depthTest = false) {
       gl.viewport(0, 0, canvas.width, canvas.height);
-      gl.clear(gl.COLOR_BUFFER_BIT);
+      if (depthTest && depthExtension) gl.enable(gl.DEPTH_TEST);
+      else gl.disable(gl.DEPTH_TEST);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     },
     readPixels(buffer) {
       if (gl.isContextLost()) buffer.fill(0);
@@ -456,16 +497,16 @@ export function createGlobeRenderer(canvas, assetsReady) {
     setSurfaceFrame(axes) {
       gl.uniformMatrix3fv(uniforms.SurfaceFrame, false, axes.flat());
     },
-    draw(body, index, point, radius, dimensions, light, ringNormal, axis, opacity, flatLight) {
+    draw(body, index, point, radius, dimensions, light, ringNormal, axis, opacity, flatLight, depth, launchAir = 0, inverted = false) {
       const [width, height, dpr] = dimensions;
       const [x, y] = point;
       // Clip the quad in screen space so the GPU receives bounded coordinates
       // even when a globe is much larger than the viewport.
       const padding = radius * globeDrawRadius;
-      const left = Math.max(0, x - padding);
-      const right = Math.min(width, x + padding);
-      const top = Math.max(0, y - padding);
-      const bottom = Math.min(height, y + padding);
+      const left = inverted ? 0 : Math.max(0, x - padding);
+      const right = inverted ? width : Math.min(width, x + padding);
+      const top = inverted ? 0 : Math.max(0, y - padding);
+      const bottom = inverted ? height : Math.min(height, y + padding);
       if (left >= right || top >= bottom) return;
       if (index < 9 || radius >= 5.5 || flatLight > .5) prepareSurface(body.name);
       const atlas = maps.get(body.name);
@@ -488,6 +529,9 @@ export function createGlobeRenderer(canvas, assetsReady) {
       gl.uniform1f(uniforms.Pixel, Math.max(1e-6, Math.min(1, 1 / (dpr * radius))));
       gl.uniform1f(uniforms.Opacity, opacity);
       gl.uniform1f(uniforms.FlatLight, flatLight);
+      gl.uniform1f(uniforms.LaunchAir, launchAir);
+      gl.uniform1i(uniforms.Inverted, Number(inverted));
+      if (depthExtension) gl.uniform2f(uniforms.Depth, depth ? .5 - depth.center / 128 : .5, depth ? depth.radius / 128 : -1);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     },
   };
