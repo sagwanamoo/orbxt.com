@@ -32,8 +32,8 @@ const x33Stations = [
   [ -.89, .880, .338, -.244],
   [-1.08, .818, .301, -.241],
 ];
-const ventureStarSkin = ["#e8e8e6", "#e4e4e2", "#d5d6d6", "#c5c6c6", "#687749", "#5a6844", "#4b583c"];
-const ventureStarNoseSkin = ["#555659", "#515255", "#494b4f", "#414348", "#444b39", "#3c4534", "#343c2e"];
+const ventureStarSkin = ["#e8e8e6", "#e4e4e2", "#d5d6d6", "#c5c6c6", "#404040", "#333333", "#272727"];
+const ventureStarNoseSkin = ["#555659", "#515255", "#494b4f", "#414348", "#373737", "#2d2d2d", "#242424"];
 const ventureStarBayDoors = "#c9cacc";
 
 for (const side of [-1, 1]) {
@@ -71,7 +71,7 @@ for (const side of [-1, 1]) {
   const elevonTip = point(x33HalfSpan - .016, .194, -1.09);
   x33Face("#e2e3e4", leadingRoot, leadingTip, elevonTip, elevonRoot);
   x33Face("#66676b", elevonRoot, elevonTip, trailingTip, trailingRoot);
-  x33Face("#464b44", leadingRoot, trailingRoot, trailingTip, leadingTip);
+  x33Face("#333333", leadingRoot, trailingRoot, trailingTip, leadingTip);
 
   // Tall, nearly upright swept tails close to the centerline.
   const tailRootFront = point(.32, .328, -.57);
@@ -108,7 +108,7 @@ for (const side of [-1, 1]) {
 
 export function createSpaceplane(canvas) {
   const context = canvas.getContext("2d");
-  const raster = document.createElement("canvas");
+  const raster = typeof OffscreenCanvas === "function" ? new OffscreenCanvas(1, 1) : document.createElement("canvas");
   const ink = raster.getContext("2d", { willReadFrequently: true });
   const samples = 3;
   let width;
@@ -120,9 +120,13 @@ export function createSpaceplane(canvas) {
   let dpr;
 
   function resize() {
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
-    width = canvas.clientWidth;
-    height = canvas.clientHeight;
+    const nextDpr = Math.min(window.devicePixelRatio || 1, 2);
+    const nextWidth = canvas.clientWidth;
+    const nextHeight = canvas.clientHeight;
+    if (dpr === nextDpr && width === nextWidth && height === nextHeight) return;
+    dpr = nextDpr;
+    width = nextWidth;
+    height = nextHeight;
     canvas.width = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
     context.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -130,12 +134,13 @@ export function createSpaceplane(canvas) {
     grid = asciiGrid(width, height);
   }
 
-  function paintAscii(launchThrust, glyphScale) {
+  function paintAscii(launchThrust, glyphScale, opacity) {
     const { cellWidth, cellHeight, font } = grid;
     const pixels = ink.getImageData(0, 0, raster.width, raster.height).data;
     const pixelScale = dpr * glyphScale;
     const snap = (value) => Math.round(value * pixelScale) / pixelScale;
     context.save();
+    context.globalAlpha = opacity;
     context.scale(glyphScale, glyphScale);
     context.font = font;
     context.textAlign = "center";
@@ -179,11 +184,11 @@ export function createSpaceplane(canvas) {
           const heat = Math.min(1, Math.max(0, (red - 38) / 112)) * lit;
           context.fillStyle = `rgb(${90 + 151 * heat}, ${171 + 80 * heat}, ${224 + 31 * heat})`;
           const visibility = Math.min(1, (coverage - .035) / .26);
-          context.globalAlpha = visibility * (.35 + .65 * lit);
+          context.globalAlpha = opacity * visibility * (.35 + .65 * lit);
           context.shadowBlur = heat > .38 ? pixelScale * (.65 + launchThrust) : 0;
           context.fillText(glyph, x + w * .5, y + h * .54);
           context.shadowBlur = 0;
-          context.globalAlpha = 1;
+          context.globalAlpha = opacity;
           continue;
         }
         if (coverage >= .36) {
@@ -270,9 +275,9 @@ export function createSpaceplane(canvas) {
     ink.restore();
   }
 
-  function paintExhaustGlow(launchThrust, modelSize, cellWidth, cellHeight) {
+  function paintExhaustGlow(launchThrust, modelSize, cellWidth, cellHeight, opacity) {
     context.save();
-    context.globalAlpha = launchThrust * .52;
+    context.globalAlpha = opacity * launchThrust * .52;
     context.filter = `blur(${1.25 + Math.min(4, modelSize * .085)}px)`;
     context.drawImage(raster, firstColumn * cellWidth, firstRow * cellHeight,
       cellWidth * raster.width / samples, cellHeight * raster.height / samples);
@@ -282,7 +287,8 @@ export function createSpaceplane(canvas) {
   function draw(flight, project, { modelScale, glyphScale, viewScale, centerWeight, launchTime, occluder }) {
     if (!size) return;
     context.clearRect(0, 0, width, height);
-    if (!project) return;
+    const opacity = occluder?.visibility ?? 1;
+    if (!project || !opacity) return;
     const launchThrust = flight.launchThrust;
     const [centerX, centerY] = project([0, 0, 0]);
     let left = Infinity;
@@ -311,8 +317,10 @@ export function createSpaceplane(canvas) {
     const cellHeight = grid.cellHeight * glyphScale;
     const columns = Math.ceil(grid.columns / glyphScale);
     const rows = Math.ceil(grid.rows / glyphScale);
-    const cropColumns = Math.min(columns, Math.ceil(6 * size * viewScale / grid.cellWidth));
-    const cropRows = Math.min(rows, Math.ceil(6 * size * viewScale / grid.cellHeight));
+    // Follow the apparent size during the intro and reuse each buffer for several frames.
+    const rasterSpan = 6 * size * viewScale * Math.min(1, Math.max(.25, modelScale * 1.5));
+    const cropColumns = Math.min(columns, 16 * Math.ceil(rasterSpan / (16 * grid.cellWidth)));
+    const cropRows = Math.min(rows, 16 * Math.ceil(rasterSpan / (16 * grid.cellHeight)));
     if (raster.width !== cropColumns * samples) raster.width = cropColumns * samples;
     if (raster.height !== cropRows * samples) raster.height = cropRows * samples;
     firstColumn = Math.max(0, Math.min(columns - cropColumns, Math.floor(centerX / cellWidth - cropColumns / 2)));
@@ -334,11 +342,11 @@ export function createSpaceplane(canvas) {
     const modelSize = size * (1 - .32 * flight.framing) * modelScale;
     if (thrust > 0) {
       paintAerospikeExhaust(project, thrust, flight, modelSize, launchTime);
-      if (launchThrust > 0) paintExhaustGlow(launchThrust, modelSize, cellWidth, cellHeight);
+      if (launchThrust > 0) paintExhaustGlow(launchThrust, modelSize, cellWidth, cellHeight, opacity);
     }
 
     paintHull(ink, faces, .7 * glyphScale);
-    paintAscii(launchThrust, glyphScale);
+    paintAscii(launchThrust, glyphScale, opacity);
     if (occluder) context.restore();
   }
 

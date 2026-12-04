@@ -43,12 +43,28 @@ const flight = createFlight(viewport, scene, invalidate, (active) => {
   setHover();
 });
 let pendingFrame = 0;
+let openingPreparation;
+let openingPaintTime;
 let transition;
 let headingInput;
 let framingInput;
 
-function startEarthFlyby() {
-  flight.launch(scene.earthAt(Date.now() / dayMs));
+async function startEarthFlyby() {
+  const day = Date.now() / dayMs;
+  flight.launch(scene.earthAt(day));
+  const preparation = {};
+  openingPreparation = preparation;
+  const earthReady = scene.prepareEarth();
+  if (earthReady) await earthReady;
+  if (openingPreparation !== preparation) return;
+  openingPreparation = undefined;
+  if (!flight.active) return;
+
+  // Prepare the static opening image and its GPU resources before starting the intro clock.
+  scene.draw(day, flight.camera(), performance.now(), reducedMotion.matches);
+  flight.draw();
+  openingPaintTime = performance.now();
+  invalidate();
 }
 
 function invalidate() {
@@ -56,6 +72,15 @@ function invalidate() {
   pendingFrame = requestAnimationFrame((time) => {
     pendingFrame = 0;
     if (flight.active) {
+      if (openingPreparation) return;
+      // A queued frame can carry a timestamp from before the opening image was drawn.
+      if (openingPaintTime !== undefined) {
+        if (time < openingPaintTime) {
+          invalidate();
+          return;
+        }
+        openingPaintTime = undefined;
+      }
       flight.advance(time);
       scene.draw(Date.now() / dayMs, flight.camera(), time, reducedMotion.matches);
       if (flight.draw()) invalidate();
@@ -343,7 +368,7 @@ window.addEventListener("keydown", (event) => {
 });
 
 const observer = new ResizeObserver(() => {
-  scene.resize();
+  if (!scene.resize()) return;
   flight.resize();
   invalidate();
 });

@@ -98,7 +98,7 @@ function moonOverlap(moon, occluders, ringNormal) {
   return overlap;
 }
 
-function drawGlobeFallback(context, body, index, [x, y], radius, light, opacity, flatLight, launchAir, inverted, [width, height]) {
+function drawGlobeFallback(context, body, index, [x, y], radius, light, opacity, flatLight, inverted, [width, height]) {
   context.save();
   context.globalAlpha = opacity;
   if (index === 6 && !inverted) {
@@ -144,27 +144,22 @@ function drawGlobeFallback(context, body, index, [x, y], radius, light, opacity,
   }
   context.arc(x, y, radius, 0, turn);
   context.fill(inverted ? "evenodd" : "nonzero");
-  if (launchAir > 0) {
-    context.globalAlpha = opacity * launchAir * .45;
-    context.strokeStyle = "#72caff";
-    context.lineWidth = radius * .017;
-    context.stroke();
-  }
   context.restore();
 }
 
 export function createScene(viewport, assetsReady) {
   const ascii = createAsciiRenderer(viewport.querySelector("#ascii"));
   const sky = createAsciiSky(viewport.querySelector("#stars"));
-  const orbits = document.createElement("canvas");
+  const orbits = typeof OffscreenCanvas === "function" ? new OffscreenCanvas(1, 1) : document.createElement("canvas");
   const world = document.createElement("canvas");
   const fallback = document.createElement("canvas");
-  const ink = orbits.getContext("2d", { willReadFrequently: true });
+  let ink;
   let globeRenderer;
   let fallbackInk;
 
   let width = 0;
   let height = 0;
+  let pixelRatio = 0;
   let rasterX = 1;
   let rasterY = 1;
   let sampleBuffer;
@@ -218,14 +213,17 @@ export function createScene(viewport, assetsReady) {
     startGlobeRenderer();
     assetsReady();
   });
-  startGlobeRenderer();
 
   function resize() {
-    width = viewport.clientWidth;
-    height = viewport.clientHeight;
+    const nextWidth = viewport.clientWidth;
+    const nextHeight = viewport.clientHeight;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (width === nextWidth && height === nextHeight && pixelRatio === dpr) return false;
+    width = nextWidth;
+    height = nextHeight;
+    pixelRatio = dpr;
     fixedFrame = undefined;
     flightView = undefined;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     shortSide = Math.min(width, height);
     portrait = width < 620 ? Math.max(0, Math.min(1, (height / Math.max(1, width) - 1.25) / .48)) : 0;
     const roll = portrait * Math.PI * .46;
@@ -244,12 +242,19 @@ export function createScene(viewport, assetsReady) {
       canvas.width = samples.sampleWidth;
       canvas.height = samples.sampleHeight;
     }
+    ink ??= orbits.getContext("2d", { willReadFrequently: true });
     ink.setTransform(rasterX, 0, 0, rasterY, 0, 0);
-    if (fallbackInk) resizeFallback();
+    if (!globeRenderer && !fallbackInk) startGlobeRenderer();
+    else if (fallbackInk) resizeFallback();
+    return true;
+  }
+
+  function cameraRoll(rollFactor) {
+    return portrait * Math.PI * .46 * rollFactor;
   }
 
   function rotationInput(dx, dy, rollFactor = 1) {
-    const roll = portrait * Math.PI * .46 * rollFactor;
+    const roll = cameraRoll(rollFactor);
     const cosine = Math.cos(roll);
     const sine = Math.sin(roll);
     return [dx * cosine - dy * sine, dx * sine + dy * cosine];
@@ -403,19 +408,16 @@ export function createScene(viewport, assetsReady) {
     const displayPositions = [sceneOrigin, ...positions.slice(1).map((position, index) => landscapePoint(position, index + 1))];
     const flightOrigin = camera.flightPosition;
     const pilotView = camera.pilotView ?? 0;
-    const flightPerspective = pilotView ** 2;
+    const closeup = camera.closeup ?? 0;
+    const flightProjection = Boolean(flightOrigin);
     const approach = (distance, near, far) => {
       const amount = Math.min(1, Math.max(0, (far - distance) / (far - near)));
-      return pilotView * amount ** 2 * (3 - 2 * amount);
+      return Math.max(pilotView, closeup) * amount ** 2 * (3 - 2 * amount);
     };
-    const departure = camera.departure ?? 1;
     const follow = camera.follow ?? 1;
-    const launchWeight = 1 - follow;
     const projectionOrigin = camera.launchCameraPosition ?? flightOrigin;
-    const distantReveal = Math.max(0, (departure - .24) / .76);
-    const surroundings = distantReveal ** 2 * (3 - 2 * distantReveal);
-    const roll = flightOrigin ? 0 : portrait * Math.PI * .46;
-    const worldElevation = interpolate(camera.elevation, camera.aimElevation ?? camera.elevation, flightPerspective);
+    const roll = cameraRoll(camera.rollFactor ?? 1);
+    const worldElevation = interpolate(camera.elevation, camera.aimElevation ?? camera.elevation, pilotView ** 2);
     const view = cameraTransform(camera.yaw, worldElevation, Math.cos(roll), Math.sin(roll));
     const { focus, viewScale, panX, panY, zoom } = camera;
     let magnification = zoom * viewScale;
@@ -464,7 +466,8 @@ export function createScene(viewport, assetsReady) {
     }
 
     function chartPoint(coordinate) {
-      if (flightOrigin) return flightChartPoint(coordinate, projectionOrigin, view, flightPerspective);
+      // Keep the same world projection from the close-up through the handoff.
+      if (flightProjection) return flightChartPoint(coordinate, projectionOrigin, view, 1);
       const [x, y, depth] = view(coordinate);
       const scale = baseline * cameraDistance / (cameraDistance - depth);
       return [x * scale, -y * scale, depth];
@@ -492,26 +495,23 @@ export function createScene(viewport, assetsReady) {
     if (flightOrigin) {
       const plan = camera.lensPlan;
       if (!fixedFrame || fixedFrame.plan !== plan) {
-        // Use a common lens scale for the departure and rear views.
         const scale = Math.min(...plan.poses.map((pose) => {
-          const angle = portrait * Math.PI * .46 * pose.rollFactor;
+          const angle = cameraRoll(pose.rollFactor);
           const transform = cameraTransform(pose.yaw, pose.elevation, Math.cos(angle), Math.sin(angle));
           const perspective = (1 - pose.rollFactor) ** 2;
-          return fitSystem((coordinate) => flightChartPoint(coordinate, plan.position, transform, perspective), height * pose.pan);
+          return fitSystem((coordinate) => flightChartPoint(coordinate, pose.position ?? plan.position, transform, perspective), height * pose.pan);
         }));
         fixedFrame = { plan, scale };
       }
       // Keep even the corners inside the forward hemisphere on wide viewports.
       const minimumScale = Math.hypot(width, height) * .335 / (chartScale * flightSightDistance);
-      magnification *= interpolate(fixedFrame.scale, Math.max(fixedFrame.scale, minimumScale), flightPerspective);
+      const flightLens = Math.max(fixedFrame.scale, minimumScale);
+      const openingLens = shortSide * .46 / (chartScale * flightSightDistance);
+      magnification *= interpolate(flightLens, openingLens, closeup);
     }
     const flightScale = chartScale * magnification;
     const flightFocal = flightScale * flightSightDistance;
-    const skyFocal = interpolate(Math.max(width, height) * .58 * (flightOrigin ? viewScale : magnification),
-      flightFocal, flightPerspective);
-    sky.draw(view, { ...camera, elevation: worldElevation, panY: flightOrigin ? 0 : panY },
-      roll, reducedMotion, skyFocal, flightPerspective);
-
+    const skyFocal = flightProjection ? flightFocal : Math.max(width, height) * .58 * magnification;
     function fitSystem(project, verticalOffset) {
       let left = Infinity;
       let right = -Infinity;
@@ -538,7 +538,6 @@ export function createScene(viewport, assetsReady) {
       // A smooth upper bound avoids sudden scaling when a different edge controls the fit.
       return .90 * (.87 ** 8 + horizontal ** 8 + upper ** 8 + lower ** 8) ** (-1 / 8);
     }
-    const flightProjection = Boolean(flightOrigin);
     const clipTracks = magnification > 32 || flightProjection;
 
     // Every disk and orbit shares the same lens and camera center.
@@ -554,17 +553,16 @@ export function createScene(viewport, assetsReady) {
     }
     const projectOrbit = flightProjection ? (position) => {
       const [x, y, depth] = flightCameraPoint(position, projectionOrigin, view);
-      return [x, y, flightForward(depth, flightPerspective)];
+      return [x, y, -depth];
     } : (position) => projectPoint(chartPoint(position));
     const projectFlightTrack = flightProjection ? ([x, y, forward]) =>
-      screenPoint(x * chartScale, -y * chartScale, flightDivisor(x, y, forward, flightPerspective)) : undefined;
+      screenPoint(x * chartScale, -y * chartScale, flightDivisor(x, y, forward, 1)) : undefined;
     const skyRadius = Math.hypot(width, height) / (4 * flightFocal);
     const skyEdgeCosine = (1 - skyRadius ** 2) / (1 + skyRadius ** 2);
     const skyEdgeSine = 2 * skyRadius / (1 + skyRadius ** 2);
     function globeProjection(point, size, worldRadius, footprint) {
-      const [x, y, depth, apparent = 1, distance, divisor = 1] = point;
-      const baseRadius = size * magnification * apparent;
-      if (!flightPerspective) return { point: projectPoint(point), radius: baseRadius, opacity: 1 };
+      const [x, y, depth, , distance] = point;
+      if (!flightProjection) return { point: projectPoint(point), radius: size * magnification, opacity: 1 };
 
       // Keep the limb opaque until the camera reaches the surface, then fade inside it.
       const surfaceFade = Math.min(1, Math.max(0, (distance / worldRadius - .84) / .16));
@@ -574,7 +572,7 @@ export function createScene(viewport, assetsReady) {
       const forward = -depth / distance;
       const extent = Math.min(1, limbSine * footprint);
       const viewLimit = Math.sqrt(1 - extent ** 2) * skyEdgeCosine - extent * skyEdgeSine;
-      if (flightPerspective === 1 && forward < viewLimit) return;
+      if (forward < viewLimit) return;
 
       // Stereographic projection maps the horizon of a spherical body to a circle.
       // Its center moves relative to the projected world point as the limb grows.
@@ -585,26 +583,23 @@ export function createScene(viewport, assetsReady) {
       const radius = Math.abs(signedScale) * limbSine;
       const centerX = width / 2 + panX + signedScale * x / (chartScale * distance);
       const centerY = height / 2 + panY + signedScale * y / (chartScale * distance);
-      if (flightPerspective === 1) return { point: [centerX, centerY, depth], radius, opacity, inverted };
-      if (divisor === 0) return;
-      const [startX, startY] = projectPoint(point);
-      const blend = inverted ? 0 : flightPerspective;
-      return {
-        point: [interpolate(startX, centerX, blend), interpolate(startY, centerY, blend), depth],
-        radius: interpolate(baseRadius, radius, blend), opacity,
-      };
+      return { point: [centerX, centerY, depth], radius, opacity, inverted };
     }
     if (flightOrigin) {
       // Aim the world view along the flight path while keeping the elevated hull view.
-      const shipView = cameraTransform(camera.yaw, camera.elevation, 1, 0);
+      const shipView = cameraTransform(camera.yaw, camera.elevation, Math.cos(roll), Math.sin(roll));
+      const projectShip = (position) => flightChartPoint(position, projectionOrigin, shipView, closeup);
+      const divisor = projectShip(flightOrigin)[5];
       flightView = {
-        project: (position) => projectPoint(flightChartPoint(position, projectionOrigin, shipView)),
+        project: (position) => projectPoint(projectShip(position)),
         origin: flightOrigin,
-        scale: flightScale,
+        scale: divisor ? flightScale / divisor : 0,
       };
     } else {
       flightView = undefined;
     }
+    sky.draw(view, { ...camera, elevation: worldElevation, panY: flightOrigin ? 0 : panY },
+      roll, reducedMotion, skyFocal, Number(flightProjection));
     const ringNormal = normalize(view(planetFrames[6][2]));
     const ringForFit = globeRenderer ? ringNormal : undefined;
     const highlightMoving = easeOrbitHighlight(camera.hover, time, reducedMotion);
@@ -635,7 +630,7 @@ export function createScene(viewport, assetsReady) {
       }
     }
 
-    const orbitOpacity = surroundings * solarVisibility * interpolate(.41 + .06 * portrait,
+    const orbitOpacity = solarVisibility * interpolate(.41 + .06 * portrait,
       interpolate(.23, .17, familyFocus(6)), progress);
     for (const [index, path] of planetPaths.entries()) {
       const planet = index + 1;
@@ -648,45 +643,31 @@ export function createScene(viewport, assetsReady) {
     const items = [];
     for (const [type, body] of bodies.entries()) {
       const focus = familyFocus(type);
-      const earthLaunch = type === 3 ? launchWeight : 0;
-      const visibility = type === 3 ? 1 : surroundings;
       const { point, size } = chartBodies.get(orbitKey(type, -1));
       const depthRadius = flightOrigin ? flightPlanetRadius(type) : undefined;
       const globe = globeProjection(point, size * (flightOrigin ? flightGlobeScale : 1), depthRadius, bodyFootprint(type));
       if (!globe) continue;
       const opacity = interpolate(solarVisibility * interpolate(1, .63, progress),
-        interpolate(1, .94, moonProgress), focus) * visibility * globe.opacity;
+        interpolate(1, .94, moonProgress), focus) * globe.opacity;
       if (opacity <= .003) continue;
-      const { point: projected, inverted } = globe;
+      const { point: projected, radius, inverted } = globe;
       const nearby = flightOrigin ? approach(point[4], 1.2, 6.6) : 0;
-      let { radius } = globe;
-      let light = sunlight[type];
-      if (earthLaunch > 0) {
-        const openingRadius = shortSide * .245;
-        const openingX = width / 2;
-        const openingY = height * .47 + openingRadius;
-        radius = interpolate(radius, openingRadius, earthLaunch);
-        projected[0] = interpolate(projected[0], openingX, earthLaunch);
-        projected[1] = interpolate(projected[1], openingY, earthLaunch);
-        light = normalize(light.map((part, axis) => interpolate(part, [.24, .49, .84][axis], earthLaunch)));
-        // Frame the ship relative to the enlarged opening Earth until the camera catches up.
-        const [right, up, depth] = flightCameraPoint(flightOrigin, displayPositions[type], view);
-        const scale = openingRadius / Math.hypot(depthRadius, Math.hypot(right, up) * .48);
+      if (type === 3 && flightView && follow < 1 && flightCameraPoint(flightOrigin, displayPositions[3], view)[2] < 0) {
         const [shipX, shipY] = flightView.project(flightOrigin);
-        flightView.openingOffset = [(openingX + right * scale - shipX) * earthLaunch,
-          (openingY - up * scale - shipY) * earthLaunch];
-        if (depth < 0) flightView.occluder = { x: projected[0], y: projected[1], radius };
+        const separation = Math.hypot(shipX - projected[0], shipY - projected[1]);
+        const emergence = Math.max(0, Math.min(1, (separation / radius - .65) / .55));
+        flightView.occluder = { x: projected[0], y: projected[1], radius, visibility: emergence ** 2 * (3 - 2 * emergence) };
       }
       items.push({
         body, type, planet: type, moon: -1, opacity,
-        point: projected, radius, depthRadius, inverted, launchFill: earthLaunch * .2, launchAir: earthLaunch, nearbyFill: nearby * .16,
-        priority: backgroundDepth * (1 - focus) + earthLaunch * 45,
-        light, axis: planetFrames[type]?.[2] ?? north,
+        point: projected, radius, depthRadius, inverted, nearbyFill: nearby * .16,
+        priority: backgroundDepth * (1 - focus),
+        light: sunlight[type], axis: planetFrames[type]?.[2] ?? north,
       });
     }
     for (const [planet, layout] of systems) {
       const focus = familyFocus(planet);
-      const familyVisibility = moonVisibility(planet) * surroundings;
+      const familyVisibility = moonVisibility(planet);
       if (familyVisibility <= .003) continue;
       const parentDistance = chartBodies.get(orbitKey(planet, -1)).point[4];
       const nearbyFamily = flightOrigin ? approach(parentDistance, 2.2, 7) : 0;
@@ -739,7 +720,7 @@ export function createScene(viewport, assetsReady) {
       const { body, type, planet, moon: moonIndex, opacity, point, radius, light, axis, inverted } = item;
       const padding = radius * globeDrawRadius;
       if (!inverted && (point[0] + padding < 0 || point[0] - padding > width || point[1] + padding < 0 || point[1] - padding > height)) continue;
-      const flatLight = Math.max(focusFor(planet, moonIndex), item.launchFill ?? 0, item.nearbyFill ?? 0);
+      const flatLight = Math.max(focusFor(planet, moonIndex), item.nearbyFill ?? 0);
       if (opacity > .32) {
         const contour = !flightOrigin && moonIndex >= 0 && moonOverlap(item, occluders, ringForFit);
         if (contour) ascii.putMoonContour(point, radius, contour === "behind", light, flatLight);
@@ -757,9 +738,9 @@ export function createScene(viewport, assetsReady) {
       if (globeRenderer) {
         const frame = item.frame ?? surfaceFrameAt(type, day);
         globeRenderer.setSurfaceFrame(frame.map(view));
-        globeRenderer.draw(body, type, point, radius, dimensions, light, ringNormal, normalize(view(axis)), opacity, flatLight, depth, item.launchAir, inverted);
+        globeRenderer.draw(body, type, point, radius, dimensions, light, ringNormal, normalize(view(axis)), opacity, flatLight, depth, inverted);
       } else {
-        drawGlobeFallback(fallbackInk, body, type, point, radius, light, opacity, flatLight, item.launchAir, inverted, dimensions);
+        drawGlobeFallback(fallbackInk, body, type, point, radius, light, opacity, flatLight, inverted, dimensions);
       }
     }
 
@@ -832,7 +813,8 @@ export function createScene(viewport, assetsReady) {
   }
 
   return {
-    resize, draw, hitBody, focusZoom, rotationInput,
+    resize, draw, hitBody, focusZoom, rotationInput, cameraRoll,
+    prepareEarth: () => globeRenderer?.prepareSurface(bodies[3].name),
     earthAt(day) {
       return {
         position: landscapePoint(planetPosition(elementsAt(bodies[3], day)), 3),

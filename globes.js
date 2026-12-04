@@ -80,7 +80,6 @@ uniform float uType;
 uniform float uPixel;
 uniform float uOpacity;
 uniform float uFlatLight;
-uniform float uLaunchAir;
 uniform bool uInverted;
 #ifdef SURFACE_DEPTH
 uniform vec2 uDepth;
@@ -95,17 +94,6 @@ void emitGlobe(vec4 color, float surfaceDepth) {
   }
 #endif
   gl_FragColor = color;
-}
-
-vec4 globeWithAtmosphere(vec3 surface, float radius, float coverage) {
-  if (uLaunchAir <= 0.) return vec4(surface, coverage * uOpacity);
-  vec3 airColor = vec3(.35, .73, 1.);
-  float rim = uLaunchAir * .44 * smoothstep(.966, 1., radius);
-  float halo = uLaunchAir * .64 * exp(-max(0., radius - 1.) * 130.)
-    * (1. - smoothstep(1.016, 1.045, radius));
-  float alpha = coverage + halo * (1. - coverage);
-  vec3 color = mix(surface, airColor, rim) * coverage + airColor * halo * (1. - coverage);
-  return vec4(color / max(alpha, .0001), alpha * uOpacity);
 }
 
 float hash(vec2 p) {
@@ -346,13 +334,13 @@ void main() {
     return;
   }
 
-  if (coverage <= 0. && (uLaunchAir <= 0. || r > 1.045)) {
+  if (coverage <= 0.) {
     discard;
     return;
   }
   normal = normalize(normal);
   if (uSurfaceReady) {
-    emitGlobe(globeWithAtmosphere(shadeSurface(surfaceMapColor(normal), normal, 1.), r, coverage), z);
+    emitGlobe(vec4(shadeSurface(surfaceMapColor(normal), normal, 1.), coverage * uOpacity), z);
     return;
   }
 
@@ -396,7 +384,7 @@ void main() {
     color = mix(vec3(.75,.49,.25), vec3(1.,.91,.65), clouds);
   }
 
-  emitGlobe(globeWithAtmosphere(shadeSurface(color, normal, 1.), r, coverage), z);
+  emitGlobe(vec4(shadeSurface(color, normal, 1.), coverage * uOpacity), z);
 }
 `;
 
@@ -404,9 +392,6 @@ function compileShader(gl, type, source) {
   const shader = gl.createShader(type);
   gl.shaderSource(shader, source);
   gl.compileShader(shader);
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    throw new Error(gl.getShaderInfoLog(shader));
-  }
   return shader;
 }
 
@@ -417,12 +402,21 @@ export function createGlobeRenderer(canvas, assetsReady) {
   const depthExtension = gl.getExtension("EXT_frag_depth");
   const shaderPrefix = depthExtension ? "#extension GL_EXT_frag_depth : require\n#define SURFACE_DEPTH\n" : "";
   const program = gl.createProgram();
-  gl.attachShader(program, compileShader(gl, gl.VERTEX_SHADER, vertexSource));
-  gl.attachShader(program, compileShader(gl, gl.FRAGMENT_SHADER, shaderPrefix + fragmentSource));
+  const vertex = compileShader(gl, gl.VERTEX_SHADER, vertexSource);
+  const fragment = compileShader(gl, gl.FRAGMENT_SHADER, shaderPrefix + fragmentSource);
+  gl.attachShader(program, vertex);
+  gl.attachShader(program, fragment);
   gl.linkProgram(program);
+  // Wait once for linking instead of synchronizing after each shader compile.
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    throw new Error(gl.getProgramInfoLog(program));
+    const logs = [gl.getProgramInfoLog(program), gl.getShaderInfoLog(vertex), gl.getShaderInfoLog(fragment)].filter(Boolean);
+    gl.deleteProgram(program);
+    gl.deleteShader(vertex);
+    gl.deleteShader(fragment);
+    throw new Error(logs.join("\n"));
   }
+  gl.deleteShader(vertex);
+  gl.deleteShader(fragment);
 
   gl.useProgram(program);
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
@@ -434,7 +428,7 @@ export function createGlobeRenderer(canvas, assetsReady) {
   gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   const uniforms = Object.fromEntries(
     ["ClipBounds", "SurfaceBounds", "Color", "Light", "RingNormal", "Axis", "SurfaceFrame", "SurfaceMap",
-      "SurfaceReady", "MoonTerrain", "Type", "Pixel", "Opacity", "FlatLight", "Depth", "LaunchAir", "Inverted"].map(
+      "SurfaceReady", "MoonTerrain", "Type", "Pixel", "Opacity", "FlatLight", "Depth", "Inverted"].map(
       (name) => [name, gl.getUniformLocation(program, "u" + name)],
     ),
   );
@@ -445,35 +439,63 @@ export function createGlobeRenderer(canvas, assetsReady) {
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.uniform1i(uniforms.SurfaceMap, 0);
-  const maps = new Map();
+  const surfaces = new Map();
+  const pendingSurfaces = [];
+  let surfaceFrame;
   let boundTexture;
   let disposed = false;
+
+  function uploadSurface() {
+    surfaceFrame = undefined;
+    if (disposed || gl.isContextLost()) return;
+    const { surface, photo } = pendingSurfaces.shift();
+    if (pendingSurfaces.length) surfaceFrame = requestAnimationFrame(uploadSurface);
+    const texture = gl.createTexture();
+    if (!texture) {
+      surface.finish();
+      return;
+    }
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    try {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, photo);
+    } catch {
+      // Some browsers restrict texture uploads when the page is opened from disk.
+      gl.deleteTexture(texture);
+      boundTexture = undefined;
+      surface.finish();
+      return;
+    }
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    surface.texture = texture;
+    boundTexture = texture;
+    surface.finish();
+    assetsReady();
+  }
+
   function prepareSurface(name) {
+    const existing = surfaces.get(name);
+    if (existing) return existing.ready;
     const url = surfaceSources[name];
-    if (!url || maps.has(name) || disposed || gl.isContextLost()) return;
-    maps.set(name, null);
+    if (!url || disposed || gl.isContextLost()) return;
+    const surface = { texture: null };
+    surface.ready = new Promise((resolve) => { surface.finish = resolve; });
+    surfaces.set(name, surface);
     const photo = new Image();
-    photo.onload = () => {
-      if (disposed || gl.isContextLost()) return;
-      const texture = gl.createTexture();
-      gl.bindTexture(gl.TEXTURE_2D, texture);
-      try {
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, photo);
-      } catch {
-        // Some browsers restrict texture uploads when the page is opened from disk.
-        gl.deleteTexture(texture);
-        boundTexture = undefined;
+    photo.decoding = "async";
+    photo.src = url;
+    photo.decode().then(() => {
+      if (disposed || gl.isContextLost()) {
+        surface.finish();
         return;
       }
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      gl.generateMipmap(gl.TEXTURE_2D);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-      maps.set(name, texture);
-      boundTexture = texture;
-      assetsReady();
-    };
-    photo.src = url;
+      // Spread uploads across frames when several planet and moon maps finish loading together.
+      pendingSurfaces.push({ surface, photo });
+      if (surfaceFrame === undefined) surfaceFrame = requestAnimationFrame(uploadSurface);
+    }, surface.finish);
+    return surface.ready;
   }
 
   return {
@@ -482,6 +504,9 @@ export function createGlobeRenderer(canvas, assetsReady) {
     isLost: () => gl.isContextLost(),
     dispose() {
       disposed = true;
+      if (surfaceFrame !== undefined) cancelAnimationFrame(surfaceFrame);
+      pendingSurfaces.length = 0;
+      for (const surface of surfaces.values()) surface.finish();
     },
     clear(depthTest = false) {
       gl.viewport(0, 0, canvas.width, canvas.height);
@@ -497,7 +522,7 @@ export function createGlobeRenderer(canvas, assetsReady) {
     setSurfaceFrame(axes) {
       gl.uniformMatrix3fv(uniforms.SurfaceFrame, false, axes.flat());
     },
-    draw(body, index, point, radius, dimensions, light, ringNormal, axis, opacity, flatLight, depth, launchAir = 0, inverted = false) {
+    draw(body, index, point, radius, dimensions, light, ringNormal, axis, opacity, flatLight, depth, inverted = false) {
       const [width, height, dpr] = dimensions;
       const [x, y] = point;
       // Clip the quad in screen space so the GPU receives bounded coordinates
@@ -509,7 +534,7 @@ export function createGlobeRenderer(canvas, assetsReady) {
       const bottom = inverted ? height : Math.min(height, y + padding);
       if (left >= right || top >= bottom) return;
       if (index < 9 || radius >= 5.5 || flatLight > .5) prepareSurface(body.name);
-      const atlas = maps.get(body.name);
+      const atlas = surfaces.get(body.name)?.texture;
       const texture = atlas ?? placeholder;
       if (boundTexture !== texture) {
         gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -529,7 +554,6 @@ export function createGlobeRenderer(canvas, assetsReady) {
       gl.uniform1f(uniforms.Pixel, Math.max(1e-6, Math.min(1, 1 / (dpr * radius))));
       gl.uniform1f(uniforms.Opacity, opacity);
       gl.uniform1f(uniforms.FlatLight, flatLight);
-      gl.uniform1f(uniforms.LaunchAir, launchAir);
       gl.uniform1i(uniforms.Inverted, Number(inverted));
       if (depthExtension) gl.uniform2f(uniforms.Depth, depth ? .5 - depth.center / 128 : .5, depth ? depth.radius / 128 : -1);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
