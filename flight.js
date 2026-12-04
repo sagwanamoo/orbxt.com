@@ -3,10 +3,10 @@ import { createFlightControls } from "./flight-controls.js";
 
 const departureDuration = 5.8;
 const ignitionProgress = .055;
-const cameraFollowStart = .18;
+const cameraFollowStart = .15;
 const cameraFollowReady = .87;
-const rearViewStart = .50;
-const rearViewReady = .97;
+const rearViewStart = .39;
+const rearViewReady = .95;
 const chaseTilt = 23 * Math.PI / 180;
 const chaseTurnTime = .11;
 const hullTurnTime = .10;
@@ -14,7 +14,6 @@ const lookMinElevation = -75 * Math.PI / 180;
 const lookMaxElevation = 60 * Math.PI / 180;
 const departureElevation = .66;
 const departurePan = -.13;
-const launchClearance = 5;
 // Keep the flight lens fit independent of the takeoff composition.
 const departureFitPan = .12;
 const overviewRadius = 13.8;
@@ -34,6 +33,10 @@ const movementKeys = {
 const flightClamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const flightBlend = (amount) => amount * amount * (3 - 2 * amount);
 const departureBlend = (progress, start, end) => flightBlend(flightClamp((progress - start) / (end - start), 0, 1));
+const departureCameraBlend = (progress, start, end) => {
+  const amount = flightClamp((progress - start) / (end - start), 0, 1);
+  return amount ** 3 * (10 + amount * (-15 + 6 * amount));
+};
 const flightCross = ([ax, ay, az], [bx, by, bz]) => [ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx];
 const flightUnit = (vector) => {
   const length = Math.hypot(...vector);
@@ -235,14 +238,13 @@ export function createFlight(viewport, scene, invalidate, modeChanged) {
     course = rearPose(flightUnit(tangent));
     hullPose = course;
     // The camera turns toward the flight handoff while the ship follows the arc underneath it.
-    pilotView = departureBlend(progress, rearViewStart, rearViewReady);
+    pilotView = departureCameraBlend(progress, rearViewStart, rearViewReady);
     overview = {
       yaw: departurePose.yaw + shortAngle(chasePose.yaw - departurePose.yaw) * pilotView,
       elevation: departurePose.elevation + (chasePose.elevation - departurePose.elevation) * pilotView,
     };
     flight.departure = Math.min(1, travel / .91);
-    const followTime = flightClamp((progress - cameraFollowStart) / (cameraFollowReady - cameraFollowStart), 0, 1);
-    follow = followTime ** 3 * (10 + followTime * (-15 + 6 * followTime));
+    follow = departureCameraBlend(progress, cameraFollowStart, cameraFollowReady);
     // Close the gap to the ship directly as the opening frame gives way to the chase view.
     launchCameraPosition = follow < 1
       ? points[0].map((part, axis) => part + (flight.position[axis] - part) * follow)
@@ -271,25 +273,24 @@ export function createFlight(viewport, scene, invalidate, modeChanged) {
     const outward = [Math.sin(heading), Math.cos(heading), 0];
     const tangent = [-outward[1], outward[0], 0];
     const departurePose = { yaw: heading + .48, elevation: departureElevation };
-    // The opening camera's up vector is the surface normal at the top of Earth's silhouette.
-    const launchNormal = [
-      -Math.sin(departurePose.yaw) * Math.sin(departurePose.elevation),
-      -Math.cos(departurePose.yaw) * Math.sin(departurePose.elevation),
-      Math.cos(departurePose.elevation),
-    ];
-    const launchRight = [-Math.cos(departurePose.yaw), Math.sin(departurePose.yaw), 0];
-    const start = earth.map((part, axis) => part + radius * launchNormal[axis]);
-    const lift = start.map((part, axis) => part + 4.1 * launchNormal[axis]);
-    const climb = lift.map((part, axis) => part + 1.2 * launchNormal[axis] + .9 * outward[axis]);
+    const away = forwardAt(departurePose);
+    const openingRight = [-Math.cos(departurePose.yaw), Math.sin(departurePose.yaw), 0];
+    const openingUp = flightCross(openingRight, away);
+    const aroundEarth = (right, up, depth) => earth.map((part, axis) =>
+      part + radius * (right * openingRight[axis] + up * openingUp[axis] + depth * away[axis]));
+    // Start clear of Earth's far side, then arc above its silhouette.
+    const start = aroundEarth(-.12, -.18, 2);
+    const emerge = aroundEarth(.65, 2.8, 2.6);
+    const climb = aroundEarth(1.25, 5, 1.9);
     const end = overviewOrigin(heading);
     // Use a wide arc and straighten toward the Sun before entering manual flight.
-    const turn = [15.6 * outward[0] + 7.5 * tangent[0], 15.6 * outward[1] + 7.5 * tangent[1], 3];
+    const turn = [14.7 * outward[0] + 6 * tangent[0], 14.7 * outward[1] + 6 * tangent[1], 6.4];
     const approach = end.map((part) => part * 1.25);
     const entry = end.map((part) => part * 1.16);
-    const points = [start, lift, climb, turn, approach, entry, end];
+    const points = [start, emerge, climb, turn, approach, entry, end];
     const tangents = points.slice(1).map((point, index) => point.map((part, axis) => part - points[index][axis]));
     const chasePose = rearPose(flightUnit(tangents.at(-1)));
-    const path = { points, tangents, departurePose, chasePose, launchRight, launchNormal, elapsed: 0 };
+    const path = { points, tangents, departurePose, chasePose, elapsed: 0 };
     lensPlan = { position: end, poses: [
       { ...departurePose, pan: departureFitPan, rollFactor: 1 },
       { ...chasePose, pan: 0, rollFactor: 0 },
@@ -613,7 +614,7 @@ export function createFlight(viewport, scene, invalidate, modeChanged) {
       yaw, elevation: chaseElevation(elevation, pilotView),
       aimElevation: elevation,
       flightPosition: flight.position, lensPlan, launchCameraPosition, follow,
-      zoom: 1, viewScale, panX: 0, panY: viewport.clientHeight * departurePan * (1 - pilotView),
+      zoom: 1, viewScale, panX: 0, panY: viewport.clientHeight * departurePan * (1 - follow),
       focus: [{ planet: -1, moon: -1, weight: 1 }],
       departure: flight.departure, flightDust: dust, pilotView,
     };
@@ -621,7 +622,7 @@ export function createFlight(viewport, scene, invalidate, modeChanged) {
 
   function draw() {
     const view = scene.flightView();
-    const modelScale = .065 + .935 * follow ** 1.6;
+    const modelScale = .085 + .915 * follow ** 1.5;
     const shortSide = Math.min(viewport.clientWidth, viewport.clientHeight);
     const modelPixels = Math.min(77, shortSide * .118) * .8 * modelScale;
     // Sample the actual hull more finely while the opening view shows it at a distance.
@@ -635,30 +636,16 @@ export function createFlight(viewport, scene, invalidate, modeChanged) {
       const up = flightCross(right, forward);
       const size = modelPixels * viewScale / view.scale;
       const origin = view.origin;
-      const anchor = view.launchAnchor;
-      let offsetX = 0;
-      let offsetY = 0;
-      if (anchor && intro) {
-        const [centerX, centerY] = view.project(origin);
-        const displacement = origin.map((part, axis) => part - intro.points[0][axis]);
-        // Keep the opening shot's altitude relative to the launch point as the camera catches up.
-        const scale = view.scale * 6;
-        const sideways = flightDot(displacement, intro.launchRight) * scale;
-        const rise = Math.max(0, displacement[2]) / intro.launchNormal[2] * scale;
-        const sideReach = shortSide * .125;
-        const riseReach = shortSide * .23;
-        const sideOffset = sideways * sideReach / Math.hypot(sideReach, sideways);
-        const riseOffset = rise * riseReach / Math.hypot(riseReach, rise);
-        offsetX = (anchor.x + sideOffset - centerX) * anchor.weight;
-        offsetY = (anchor.y - riseOffset - centerY - launchClearance) * anchor.weight;
-      }
+      const [offsetX, offsetY] = view.openingOffset ?? [0, 0];
       project = ([x, y, z]) => {
         const [screenX, screenY, depth] = view.project(origin.map((part, axis) =>
           part + size * (x * right[axis] + y * up[axis] + z * forward[axis])));
         return [screenX + offsetX, screenY + offsetY, -depth];
       };
     }
-    spaceplane.draw(flight, project, { modelScale, glyphScale, viewScale, centerWeight: pilotView, launchTime: intro?.elapsed ?? 0 });
+    spaceplane.draw(flight, project, {
+      modelScale, glyphScale, viewScale, centerWeight: pilotView, launchTime: intro?.elapsed ?? 0, occluder: view?.occluder,
+    });
     return Boolean(intro || headingTarget || mouseYaw || mousePitch) || viewScale !== targetViewScale || hullPose !== course
       || (!drag && !freeLook && bank !== 0) || held.size > 0 || hasTouchInput()
       || Boolean(turnRate || cameraYawOffset || flight.speed || dust);

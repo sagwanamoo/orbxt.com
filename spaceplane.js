@@ -234,7 +234,7 @@ export function createSpaceplane(canvas) {
 
   function paintAerospikeExhaust(project, thrust, { launchThrust, departure }, modelSize, launchTime) {
     const ramp = Math.min(1, thrust / .23);
-    // Keep the exhaust close to the nozzle while the ship is still on Earth's limb.
+    // Ease exhaust expansion at the start of the flyby.
     const clearance = Math.min(1, departure / .022);
     const expansion = .18 + .82 * clearance * (2 - clearance);
     const length = (.72 + 1.65 * thrust + 3.8 * launchThrust) * ramp * expansion;
@@ -279,7 +279,7 @@ export function createSpaceplane(canvas) {
     context.restore();
   }
 
-  function draw(flight, project, { modelScale, glyphScale, viewScale, centerWeight, launchTime }) {
+  function draw(flight, project, { modelScale, glyphScale, viewScale, centerWeight, launchTime, occluder }) {
     if (!size) return;
     context.clearRect(0, 0, width, height);
     if (!project) return;
@@ -322,6 +322,15 @@ export function createSpaceplane(canvas) {
     ink.setTransform(samples / cellWidth, 0, 0, samples / cellHeight,
       (shiftX / cellWidth - firstColumn) * samples, (shiftY / cellHeight - firstRow) * samples);
 
+    if (occluder) {
+      const { x, y, radius } = occluder;
+      context.save();
+      context.beginPath();
+      context.rect(0, 0, width, height);
+      context.moveTo(x + radius, y);
+      context.arc(x, y, radius, 0, Math.PI * 2);
+      context.clip("evenodd");
+    }
     const modelSize = size * (1 - .32 * flight.framing) * modelScale;
     if (thrust > 0) {
       paintAerospikeExhaust(project, thrust, flight, modelSize, launchTime);
@@ -330,6 +339,7 @@ export function createSpaceplane(canvas) {
 
     paintHull(ink, faces, .7 * glyphScale);
     paintAscii(launchThrust, glyphScale);
+    if (occluder) context.restore();
   }
 
   return { resize, draw };

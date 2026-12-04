@@ -47,7 +47,7 @@ let transition;
 let headingInput;
 let framingInput;
 
-function launchFromEarth() {
+function startEarthFlyby() {
   flight.launch(scene.earthAt(Date.now() / dayMs));
 }
 
@@ -339,7 +339,7 @@ viewport.addEventListener("keydown", (event) => {
 window.addEventListener("keydown", (event) => {
   if (event.code !== "KeyR" || event.repeat || event.ctrlKey || event.metaKey || event.altKey || event.target === bodySelect) return;
   event.preventDefault();
-  launchFromEarth();
+  startEarthFlyby();
 });
 
 const observer = new ResizeObserver(() => {
@@ -349,7 +349,7 @@ const observer = new ResizeObserver(() => {
 });
 observer.observe(viewport);
 scene.resize();
-launchFromEarth();
+startEarthFlyby();
 
 setInterval(() => {
   if (!document.hidden) invalidate();

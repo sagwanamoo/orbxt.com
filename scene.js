@@ -410,10 +410,8 @@ export function createScene(viewport, assetsReady) {
     };
     const departure = camera.departure ?? 1;
     const follow = camera.follow ?? 1;
-    const launchWeight = 1 - follow ** 1.5;
+    const launchWeight = 1 - follow;
     const projectionOrigin = camera.launchCameraPosition ?? flightOrigin;
-    const launchLimb = height * .47;
-    const launchAnchor = launchWeight > 0 ? { x: width / 2, y: launchLimb, weight: launchWeight } : undefined;
     const distantReveal = Math.max(0, (departure - .24) / .76);
     const surroundings = distantReveal ** 2 * (3 - 2 * distantReveal);
     const roll = flightOrigin ? 0 : portrait * Math.PI * .46;
@@ -603,7 +601,6 @@ export function createScene(viewport, assetsReady) {
         project: (position) => projectPoint(flightChartPoint(position, projectionOrigin, shipView)),
         origin: flightOrigin,
         scale: flightScale,
-        launchAnchor,
       };
     } else {
       flightView = undefined;
@@ -666,11 +663,19 @@ export function createScene(viewport, assetsReady) {
       let light = sunlight[type];
       if (earthLaunch > 0) {
         const openingRadius = shortSide * .245;
-        const recedingCenter = launchLimb + openingRadius + height * .25 * follow;
+        const openingX = width / 2;
+        const openingY = height * .47 + openingRadius;
         radius = interpolate(radius, openingRadius, earthLaunch);
-        projected[0] = interpolate(projected[0], launchAnchor.x, earthLaunch);
-        projected[1] = interpolate(projected[1], recedingCenter, earthLaunch);
+        projected[0] = interpolate(projected[0], openingX, earthLaunch);
+        projected[1] = interpolate(projected[1], openingY, earthLaunch);
         light = normalize(light.map((part, axis) => interpolate(part, [.24, .49, .84][axis], earthLaunch)));
+        // Frame the ship relative to the enlarged opening Earth until the camera catches up.
+        const [right, up, depth] = flightCameraPoint(flightOrigin, displayPositions[type], view);
+        const scale = openingRadius / Math.hypot(depthRadius, Math.hypot(right, up) * .48);
+        const [shipX, shipY] = flightView.project(flightOrigin);
+        flightView.openingOffset = [(openingX + right * scale - shipX) * earthLaunch,
+          (openingY - up * scale - shipY) * earthLaunch];
+        if (depth < 0) flightView.occluder = { x: projected[0], y: projected[1], radius };
       }
       items.push({
         body, type, planet: type, moon: -1, opacity,
