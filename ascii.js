@@ -4,7 +4,7 @@ import { saturnRingRadius } from "./globes.js";
 export const surfaceGlyphs = ".,:;i1rsh3SXHAMW%@#";
 
 export function flightProjectionDepth(right, up, forward, weight) {
-  if (!weight || forward <= 0) return forward;
+  if (!weight) return forward;
   // Stereographic projection preserves local shape and limits edge stretch.
   const distance = Math.hypot(right, up, forward);
   return forward + weight * (distance - forward) / 2;
@@ -116,7 +116,7 @@ function makeStars() {
     return seed / 4294967296;
   };
   const stars = [];
-  for (let index = 0; index < 2800; index++) {
+  for (let index = 0; index < 5300; index++) {
     const z = random() * 2 - 1;
     const angle = random() * turn;
     const radial = Math.sqrt(1 - z * z);
@@ -130,8 +130,11 @@ function makeStars() {
     const spark = light > .982;
     const hue = random();
     const color = hue < .16 ? "220,207,188" : hue > .72 ? "185,200,232" : "207,213,230";
-    const opacity = (spark ? .57 : .14 + .26 * light ** 2).toFixed(3);
-    stars.push({ direction: [x, y, z], ink: `rgba(${color},${opacity})`, glyph: spark ? "+" : light > .944 ? "*" : "." });
+    const opacity = spark ? .57 : .14 + .26 * light ** 2;
+    const extra = index >= 2800;
+    const wideOpacity = Math.min(.84, opacity * (extra ? 1.05 : 1.65));
+    stars.push({ direction: [x, y, z], ink: `rgba(${color},${opacity.toFixed(3)})`,
+      wideInk: `rgba(${color},${wideOpacity.toFixed(3)})`, extra, glyph: spark ? "+" : light > .944 ? "*" : "." });
   }
   return stars;
 }
@@ -147,12 +150,14 @@ export function createAsciiSky(canvas) {
   let lastRoll;
   let lastFocal;
   let lastPerspective;
+  let lastWide;
   let lastPanX;
   let lastPanY;
   let lastDustOrigin;
   let lastDust = 0;
 
   function resize(viewWidth, viewHeight, pixelRatio) {
+    if (width === viewWidth && height === viewHeight && dpr === pixelRatio) return false;
     width = viewWidth;
     height = viewHeight;
     dpr = pixelRatio;
@@ -164,32 +169,35 @@ export function createAsciiSky(canvas) {
     sky.textAlign = "center";
     sky.shadowColor = "#cbd9ff53";
     lastYaw = undefined;
+    return true;
   }
 
-  function draw(view, { yaw, elevation, panX, panY, flightPosition, flightDust = 0 }, roll, reducedMotion, focal, perspective) {
+  function draw(view, { yaw, elevation, panX, panY, flightPosition, flightDust = 0 }, roll, reducedMotion, focal, perspective, wide) {
     const dust = reducedMotion ? 0 : flightDust;
     const dustOrigin = dust > 0 ? flightPosition : undefined;
     if (yaw === lastYaw && elevation === lastElevation && roll === lastRoll && focal === lastFocal
-      && perspective === lastPerspective && panX === lastPanX && panY === lastPanY
+      && perspective === lastPerspective && wide === lastWide && panX === lastPanX && panY === lastPanY
       && dustOrigin === lastDustOrigin && dust === lastDust) return;
     lastYaw = yaw;
     lastElevation = elevation;
     lastRoll = roll;
     lastFocal = focal;
     lastPerspective = perspective;
+    lastWide = wide;
     lastPanX = panX;
     lastPanY = panY;
     lastDustOrigin = dustOrigin;
     lastDust = dust;
     sky.clearRect(0, 0, width, height);
-    for (const { direction, ink, glyph } of stars) {
+    for (const { direction, ink, wideInk, extra, glyph } of stars) {
+      if (extra && !wide) break;
       const [right, up, depth] = view(direction);
       const forward = flightProjectionDepth(right, up, -depth, perspective);
       if (forward <= 0) continue;
       const x = width / 2 + panX + right * focal / forward;
       const y = height / 2 + panY - up * focal / forward;
       if (x < -4 || x > width + 4 || y < -4 || y > height + 4) continue;
-      sky.fillStyle = ink;
+      sky.fillStyle = wide ? wideInk : ink;
       sky.shadowBlur = glyph === "+" ? 2 * dpr : 0;
       sky.fillText(glyph, x, y);
     }
@@ -495,7 +503,7 @@ export function createAsciiRenderer(canvas) {
             code = shadedGlyph(surfaceGlyphs[Math.round(strength * (surfaceGlyphs.length - 1))],
               red, green, blue, brightness, coverage, type);
           }
-        } else if (!orbitGaps[cell]) {
+        } else if (tracks && !orbitGaps[cell]) {
           const top = trackStart + col * 8;
           const bottom = top + stride;
           const p = tracks[top + 3];

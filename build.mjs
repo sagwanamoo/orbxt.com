@@ -4,7 +4,11 @@ import { surfaceSources } from "./globes.js";
 const root = new URL("./", import.meta.url);
 const load = (path) => readFile(new URL(path, root), "utf8");
 const [html, credits, styles, ...modules] = await Promise.all(
-  ["index.html", "credits.html", "styles.css", "astronomy.js", "satellites.js", "globes.js", "ascii.js", "scene.js", "spaceplane.js", "flight-controls.js", "flight.js", "app.js"].map(load),
+  [
+    "index.html", "credits.html", "styles.css", "astronomy.js", "satellites.js", "globes.js", "ascii.js", "scene.js",
+    "assets/aircraft/bird-of-prey-data.js", "assets/aircraft/dc-x-data.js", "aircraft-assets.js", "aircraft.js",
+    "spaceplane.js", "flight-controls.js", "flight.js", "flight-settings.js", "app.js",
+  ].map(load),
 );
 const offlineOnly = process.argv.includes("--offline");
 
@@ -25,8 +29,13 @@ for (const [index, file] of surfaceFiles.entries()) {
 
 const page = html.replace('<link rel="stylesheet" href="./styles.css">', () => `<style>\n${styles}</style>`);
 const faviconPath = "./assets/favicon.png";
-const favicon = await readFile(new URL(faviconPath, root));
-const offlinePage = page.replace(`href="${faviconPath}"`, `href="data:image/png;base64,${favicon.toString("base64")}"`);
+const fontPath = "./assets/fonts/PretendardStdVariable.woff2";
+const [favicon, font, fontLicense] = await Promise.all([
+  readFile(new URL(faviconPath, root)), readFile(new URL(fontPath, root)), load("assets/fonts/Pretendard-OFL.txt"),
+]);
+const offlinePage = page.replace(`href="${faviconPath}"`, `href="data:image/png;base64,${favicon.toString("base64")}"`)
+  .replace(`<style>\n`, () => `<style>\n/*\n${fontLicense}\n*/\n`)
+  .replace(`url("${fontPath}")`, `url("data:font/woff2;base64,${font.toString("base64")}")`);
 
 async function buildPage(folder, template, code, beforeModule = "") {
   const destination = new URL(folder, root);
@@ -40,6 +49,9 @@ async function buildPage(folder, template, code, beforeModule = "") {
 }
 
 await buildPage("offline/", offlinePage, offlineScript);
+const birdSource = "assets/aircraft/bird-of-prey-source.zip";
+await mkdir(new URL("./offline/assets/aircraft/", root), { recursive: true });
+await cp(new URL(birdSource, root), new URL(`offline/${birdSource}`, root));
 if (!offlineOnly) {
   // Local file origins can block WebGL texture uploads. The offline preview
   // embeds its maps, while the hosted page requests them only as needed.

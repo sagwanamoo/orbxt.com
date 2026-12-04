@@ -1,31 +1,25 @@
-import { dayMs } from "./astronomy.js";
+import { bodies, dayMs } from "./astronomy.js";
 import { satellites } from "./satellites.js";
 import { createScene } from "./scene.js";
 import { createFlight } from "./flight.js";
+import { createFlightSettings } from "./flight-settings.js";
 
 const viewport = document.getElementById("viewport");
+const starsCanvas = document.getElementById("stars");
 const bodyPicker = document.getElementById("body-picker");
 const bodySelect = document.getElementById("body-select");
 const selectionStatus = document.getElementById("selection-status");
-const planetNames = ["태양", "수성", "금성", "지구", "화성", "목성", "토성", "천왕성", "해왕성"];
-const moonNames = {
-  Moon: "달", Phobos: "포보스", Deimos: "데이모스", Io: "이오", Europa: "유로파",
-  Ganymede: "가니메데", Callisto: "칼리스토", Mimas: "미마스", Enceladus: "엔셀라두스",
-  Tethys: "테티스", Dione: "디오네", Rhea: "레아", Titan: "타이탄", Iapetus: "이아페투스",
-  Miranda: "미란다", Ariel: "아리엘", Umbriel: "움브리엘", Titania: "티타니아",
-  Oberon: "오베론", Proteus: "프로테우스", Triton: "트리톤",
-};
-bodySelect.add(new Option("태양계 전체", "-1:-1"));
-for (const [planet, name] of planetNames.entries()) {
+bodySelect.add(new Option("Solar System", "-1:-1"));
+for (const [planet, { name }] of bodies.entries()) {
   const group = document.createElement("optgroup");
   group.label = name;
   group.append(new Option(name, `${planet}:-1`));
   for (const [index, moon] of (satellites[planet] ?? []).entries()) {
-    group.append(new Option(moonNames[moon.name] ?? moon.name, `${planet}:${index}`));
+    group.append(new Option(moon.name, `${planet}:${index}`));
   }
   bodySelect.append(group);
 }
-const scene = createScene(viewport, invalidate);
+const scene = createScene(viewport, starsCanvas, invalidate);
 const defaultCamera = {
   yaw: .6, elevation: .76, zoom: 1, viewScale: 1, panX: 0, panY: 0,
   target: -1, moon: -1, focus: [{ planet: -1, moon: -1, weight: 1 }],
@@ -35,14 +29,17 @@ const curve = (from, to, amount) => from + (to - from) * amount;
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const minViewScale = .42;
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const settingsButton = document.getElementById("settings-open");
+const flightSettings = createFlightSettings(document.getElementById("flight-settings"), () => closeSettings());
 const flight = createFlight(viewport, scene, invalidate, (active) => {
   bodyPicker.hidden = active;
   viewport.classList.toggle("in-flight", active);
   viewport.setAttribute("aria-describedby", active ? "flight-help" : "keyboard-help");
-  pointers.clear();
+  clearChartPointers();
   setHover();
-});
+}, flightSettings.preferences, openSettings);
 let pendingFrame = 0;
+let resumeFlight = false;
 let openingPreparation;
 let openingPaintTime;
 let transition;
@@ -60,8 +57,11 @@ async function startEarthFlyby() {
   openingPreparation = undefined;
   if (!flight.active) return;
 
-  // Prepare the static opening image and its GPU resources before starting the intro clock.
-  scene.draw(day, flight.camera(), performance.now(), reducedMotion.matches);
+  // Let the GPU finish its first draw and readback before the opening becomes visible.
+  const openingCamera = flight.camera();
+  const time = performance.now();
+  scene.draw(day, openingCamera, time, reducedMotion.matches);
+  scene.draw(day, openingCamera, time, reducedMotion.matches);
   flight.draw();
   openingPaintTime = performance.now();
   invalidate();
@@ -88,9 +88,46 @@ function invalidate() {
     }
     advanceTransition(time);
     advanceCameraInput(time);
-    const sceneMoving = scene.draw(Date.now() / dayMs, camera, time, reducedMotion.matches);
+    const sceneMoving = scene.draw(Date.now() / dayMs, camera, time, reducedMotion.matches, flightSettings.open);
     if (transition || headingInput || framingInput || sceneMoving) invalidate();
   });
+}
+
+function openSettings() {
+  if (flightSettings.open) return;
+  resumeFlight = flight.active;
+  if (resumeFlight) {
+    flight.pause();
+    transition = headingInput = framingInput = undefined;
+    Object.assign(camera, defaultCamera);
+    updateBodySelection(-1, -1);
+  }
+  clearChartPointers();
+  setHover();
+  settingsButton.hidden = true;
+  document.body.classList.add("settings-open");
+  flightSettings.show(resumeFlight);
+  scene.resize();
+  invalidate();
+}
+
+function closeSettings(continueFlight = true) {
+  clearChartPointers();
+  flightSettings.hide();
+  document.body.classList.remove("settings-open");
+  settingsButton.hidden = false;
+  scene.resize();
+  if (resumeFlight && continueFlight) flight.resume();
+  resumeFlight = false;
+  viewport.focus({ preventScroll: true });
+  invalidate();
+}
+
+settingsButton.addEventListener("click", openSettings);
+
+function updateBodySelection(planet, moon) {
+  bodySelect.value = `${planet}:${moon}`;
+  selectionStatus.textContent = planet < 0 ? "Solar system overview" : `Focusing on ${bodySelect.selectedOptions[0].text}`;
 }
 
 function animateView(planet, moon, zoom, { heading, keepZoom = false } = {}) {
@@ -109,8 +146,7 @@ function animateView(planet, moon, zoom, { heading, keepZoom = false } = {}) {
   };
   camera.target = planet;
   camera.moon = moon;
-  bodySelect.value = `${planet}:${moon}`;
-  selectionStatus.textContent = planet < 0 ? "태양계 전체 보기" : `${bodySelect.selectedOptions[0].text} 확대`;
+  updateBodySelection(planet, moon);
   invalidate();
 }
 
@@ -267,6 +303,13 @@ let startPoint;
 let gestureMoved = false;
 let multiTouch = false;
 
+function clearChartPointers() {
+  for (const id of pointers.keys()) {
+    if (viewport.hasPointerCapture(id)) viewport.releasePointerCapture(id);
+  }
+  pointers.clear();
+}
+
 function pinchGeometry() {
   const [first, second] = pointers.values();
   return {
@@ -356,15 +399,22 @@ viewport.addEventListener("keydown", (event) => {
   else if (event.key === "+" || event.key === "=") zoomView(1.25);
   else if (event.key === "-" || event.key === "_") zoomView(1 / 1.25);
   else if (event.key === "Home") showOverview(true);
-  else if (event.key === "Escape") showOverview();
   else return;
   event.preventDefault();
 });
 
 window.addEventListener("keydown", (event) => {
-  if (event.code !== "KeyR" || event.repeat || event.ctrlKey || event.metaKey || event.altKey || event.target === bodySelect) return;
-  event.preventDefault();
-  startEarthFlyby();
+  if (event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.code === "Escape") {
+    event.preventDefault();
+    if (flightSettings.open) closeSettings();
+    else openSettings();
+  } else if (event.code === "KeyR" && event.target !== bodySelect
+    && (!flightSettings.open || event.target === viewport)) {
+    event.preventDefault();
+    if (flightSettings.open) closeSettings(false);
+    startEarthFlyby();
+  }
 });
 
 const observer = new ResizeObserver(() => {
@@ -373,6 +423,7 @@ const observer = new ResizeObserver(() => {
   invalidate();
 });
 observer.observe(viewport);
+observer.observe(starsCanvas);
 scene.resize();
 startEarthFlyby();
 

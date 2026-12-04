@@ -1,19 +1,19 @@
 <!doctype html>
-<html lang="ko" prefix="og: https://ogp.me/ns#">
+<html lang="en" prefix="og: https://ogp.me/ns#">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="현재 시각의 태양과 8개 행성, 주요 위성의 궤도를 ASCII 문자로 그리는 3D 태양계.">
-  <meta name="theme-color" content="#090812">
+  <meta name="description" content="A live 3D ASCII view of the Sun and the orbits of the eight planets and their major moons.">
+  <meta name="theme-color" content="#000000">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://orbxt.com/">
   <meta property="og:title" content="ORBXT">
-  <meta property="og:description" content="현재 시각의 태양과 8개 행성, 주요 위성의 궤도를 ASCII 문자로 그리는 3D 태양계.">
+  <meta property="og:description" content="A live 3D ASCII view of the Sun and the orbits of the eight planets and their major moons.">
   <meta property="og:image" content="https://orbxt.com/assets/orbxt-preview.png">
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="별이 흩어진 우주에 ASCII 문자로 그린 태양, 여덟 행성의 궤도, ORBXT 로고">
+  <meta property="og:image:alt" content="The Sun, eight planetary orbits, and the ORBXT logo drawn in ASCII against a starfield">
   <meta name="twitter:card" content="summary_large_image">
   <title>ORBXT</title>
   <link rel="icon" type="image/png" sizes="48x48" href="./assets/favicon.png">
@@ -21,12 +21,12 @@
   <script type="module" src="./app.js"></script>
 </head>
 <body>
-  <main id="viewport" tabindex="0" aria-label="ASCII 태양계 시뮬레이터" aria-describedby="flight-help">
-    <canvas id="stars" aria-hidden="true"></canvas>
+  <canvas id="stars" aria-hidden="true"></canvas>
+  <main id="viewport" tabindex="0" aria-label="ASCII solar system simulator" aria-describedby="flight-help">
     <canvas id="ascii" aria-hidden="true"></canvas>
     <canvas id="spaceplane" aria-hidden="true" hidden></canvas>
-    <div id="flight-controls" role="group" aria-label="터치 비행 조종" hidden>
-      <div id="flight-stick" role="group" aria-label="전 방향 이동 조이스틱">
+    <div id="flight-controls" role="group" aria-label="Touch flight controls" hidden>
+      <div id="flight-stick" role="group" aria-label="Flight joystick">
         <pre class="stick-rim" aria-hidden="true">
      ..:+:..
    :.       .:
@@ -48,15 +48,101 @@
       </div>
     </div>
   </main>
-  <p id="keyboard-help" class="screen-reader-only">천체를 클릭하거나 Tab을 눌러 천체 선택 메뉴를 여세요. 방향키로 회전하고 더하기 및 빼기 키로 확대·축소합니다. Esc는 전체 화면으로 돌아갑니다. R을 누르면 지구 뒤에서 등장하는 장면을 다시 시작합니다.</p>
-  <form id="body-picker" aria-label="천체 탐색">
-    <label for="body-select">천체</label>
+  <button id="settings-open" class="settings-button" type="button" aria-label="Settings" aria-controls="flight-settings" aria-keyshortcuts="Escape">
+    <span class="settings-glyph" aria-hidden="true"> .:::.
+.:+++:.
+:+###+:
+.:+++:.
+ .:::.</span>
+  </button>
+  <aside id="flight-settings" aria-label="Flight settings" hidden>
+    <div class="settings-hero">
+      <button id="settings-close" class="settings-button" type="button" aria-label="Resume Flight" aria-keyshortcuts="Escape">
+        <span class="settings-glyph" aria-hidden="true"> .:::.
+.:+++:.
+:+###+:
+.:+++:.
+ .:::.</span>
+      </button>
+      <figure id="settings-preview" class="settings-preview" tabindex="0" aria-label="VentureStar" aria-describedby="settings-preview-help">
+        <canvas id="settings-spaceplane" aria-hidden="true"></canvas>
+        <span id="settings-preview-help" class="screen-reader-only">Drag or use arrow keys to rotate</span>
+      </figure>
+      <div class="settings-ship-picker" role="group" aria-label="Spacecraft selection">
+        <button class="settings-button" type="button" data-ship-step="-1" aria-label="Previous spacecraft">
+          <span class="settings-ship-arrow" aria-hidden="true">   .:
+ .:+
+&lt;###
+ ':+
+   ':</span>
+        </button>
+        <div class="settings-ship-label" aria-live="polite" aria-atomic="true">
+          <span id="settings-ship-name">VentureStar</span>
+          <span id="settings-ship-fuel"></span>
+        </div>
+        <button class="settings-button" type="button" data-ship-step="1" aria-label="Next spacecraft">
+          <span class="settings-ship-arrow" aria-hidden="true">:.
+ +:.
+ ###&gt;
+ +:'
+:'</span>
+        </button>
+      </div>
+    </div>
+    <div class="settings-layout">
+      <div class="settings-content">
+        <div class="settings-speed">
+          <div class="settings-speed-heading">
+            <label for="flight-speed" id="flight-speed-label">Flight Speed</label>
+            <output id="flight-speed-value" for="flight-speed" aria-hidden="true">100%</output>
+          </div>
+          <div class="settings-speed-controls">
+            <button class="settings-button" type="button" data-speed-step="-1" aria-label="Decrease flight speed">
+              <span aria-hidden="true">−</span>
+            </button>
+            <div class="settings-control-track">
+              <input id="flight-speed" type="range" min="25" max="300" step="25" value="100">
+              <div class="settings-track-visual" aria-hidden="true">
+                <div id="flight-speed-scale"></div>
+                <span class="settings-thumb"> .:::.
+.:+++:.
+:+###+:
+.:+++:.
+ .:::.</span>
+              </div>
+            </div>
+            <button class="settings-button" type="button" data-speed-step="1" aria-label="Increase flight speed">
+              <span aria-hidden="true">+</span>
+            </button>
+          </div>
+        </div>
+        <div class="settings-bindings" role="group" aria-label="Key bindings">
+          <div id="flight-keys"></div>
+          <p id="flight-key-status" role="status"></p>
+        </div>
+      </div>
+    </div>
+  </aside>
+  <p id="keyboard-help" class="screen-reader-only">
+    Click a celestial body or press Tab to open the body picker. Use the arrow keys to rotate the view and the plus and minus keys to zoom.
+    Press Home to return to the solar system overview, Esc to open or close flight settings, or R to replay the Earth flyby.
+  </p>
+  <form id="body-picker" aria-label="Find a celestial body">
+    <label for="body-select">Body</label>
     <select id="body-select"></select>
-    <button type="submit">이동</button>
+    <button type="submit">Go</button>
   </form>
   <p id="selection-status" class="screen-reader-only" role="status"></p>
-  <p id="flight-help" class="screen-reader-only">지구 가까이에서 기체가 지구 뒤로부터 나타납니다. 기체가 지구를 지나면 카메라가 기체를 따라갑니다. 기체가 멈추면 조종할 수 있습니다. PC에서 정지 중에는 포인터가 보이며 왼쪽 버튼을 누른 채 드래그하면 시점이 돌아갑니다. 마우스 휠을 위로 굴리면 확대하고 아래로 굴리면 축소합니다. 이동을 시작해도 배율은 유지됩니다. 포인터가 잠기면 마우스로 기수를 돌릴 수 있습니다. 비행 중 포인터 잠금이 되지 않으면 화면을 드래그해 시점을 바꿀 수 있습니다. 후진 중에는 마우스 오른쪽 버튼을 누른 채 기체 방향을 유지하면서 둘러볼 수 있습니다. Esc로 포인터 잠금을 풀고, 잠금이 풀린 상태에서 Esc를 누르면 태양계 지도로 돌아갑니다. 전진하면 화면이 바라보는 방향으로 이동합니다. 위나 아래를 바라보면 그 방향으로 날아갑니다. PC에서 후진하면 기체 뒤쪽으로 이동합니다. 모바일에서는 조이스틱을 민 방향으로 기체가 방향을 틀고, 카메라가 기체를 따라 회전합니다. 대각선으로 밀면 앞뒤와 옆 이동이 함께 적용됩니다. 화면을 드래그해 시점을 바꿀 수 있습니다. 두 손가락으로 확대·축소합니다. 키보드에서는 W와 S 또는 위아래 방향키로 전진·후진하고, A와 D 또는 좌우 방향키로 선회합니다. 천체를 통과할 수 있으며 이동 입력을 놓으면 멈춥니다. R을 누르면 지구 뒤에서 등장하는 장면을 다시 시작합니다.</p>
-  <a class="credits-link" href="./credits.html" aria-label="이미지 출처 및 라이선스" title="이미지 출처 및 라이선스"><span aria-hidden="true">ⓘ</span></a>
+  <p id="flight-help" class="screen-reader-only">
+    The spacecraft emerges from behind Earth and the camera follows it. Take control once the spacecraft comes to a stop.
+    On desktop, drag with the left mouse button while stationary to change the view. Scroll up to zoom in or down to zoom out. Your zoom level carries over when you start moving.
+    Move the mouse to steer when the pointer is locked, or drag to change the view during flight when the pointer is free. While moving sideways or backward diagonally, hold the right mouse button to look around while holding your heading.
+    Press Esc or use Settings to change your speed and key bindings. Fly forward to move in the direction you are looking, including up or down.
+    Straight reverse moves opposite the direction you are looking, including when you turn or tilt the view. In diagonal reverse, the spacecraft moves tail first and the camera follows the turn. When moving forward or sideways, the nose points in the direction of travel.
+    The default keys are W or Up for forward, S or Down for reverse, A or Left to turn left, and D or Right to turn right. Combine forward or reverse with a turn key to move diagonally.
+    On mobile, move the joystick in the direction you want to fly, drag to change the view, and pinch with two fingers to zoom. You can fly through celestial bodies. Release the movement controls to stop. Press R to replay the Earth flyby.
+  </p>
+  <a class="credits-link" href="./credits.html" aria-label="Image Credits and Licenses" title="Image Credits and Licenses"><span aria-hidden="true">ⓘ</span></a>
   <footer class="site-footer">2026 orbxt.com by <a href="https://github.com/sagwanamoo" target="_blank" rel="noopener">sagwanamoo</a></footer>
 </body>
 </html>

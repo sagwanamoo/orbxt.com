@@ -1,4 +1,5 @@
 import { asciiGrid, luminance, surfaceGlyphs } from "./ascii.js";
+import { addAircraftFace, addAircraftFoil, addAircraftLoft, aircraftModels } from "./aircraft.js";
 
 // X-33 F-Loft Rev-F geometry with the 1997 VentureStar concept's unmarked livery.
 // Coordinates are span, height and noseward length. The 2.5-unit body length
@@ -6,104 +7,202 @@ import { asciiGrid, luminance, surfaceGlyphs } from "./ascii.js";
 const x33Mesh = [];
 const x33HalfSpan = 2.5 * 23.2 / (2 * 19.3);
 const x33Nozzle = { halfWidth: .264, height: .01, aft: -1.254 };
-const exhaustEnvelope = [[0, 1], [.08, 1.34], [.26, 1.66], [.55, 1.94], [.82, 2.17], [1, 2.27]];
-const exhaustCore = [[0, 1], [.08, 1.18], [.26, 1.43], [.55, 1.59], [.82, 1.70], [1, 1.76]];
-const exhaustEnvelopeStops = [
-  [0, "#66c9edb0"], [.16, "#67c6efa0"], [.38, "#65b7e466"], [.63, "#61aadd2e"], [.84, "#5a9ed711"], [1, "#5699d300"],
-];
-const exhaustCoreStops = [
-  [0, "#a8f6ff"], [.13, "#a4eaffef"], [.33, "#91d8f7b8"], [.56, "#81c8ef68"], [.76, "#73b9e42e"], [.91, "#6aacdc0d"], [1, "#65a4d800"],
-];
-
-function x33Face(color, ...points) {
-  x33Mesh.push({ color, points });
-}
+const exhaustStyles = {
+  aerospike: {
+    length: 1, roundness: .16,
+    envelope: [[0, 1], [.08, 1.34], [.26, 1.66], [.55, 1.94], [1, 2.27]],
+    core: [[0, 1], [.08, 1.18], [.26, 1.43], [.55, 1.59], [1, 1.76]],
+    envelopeColors: ["#66c9edb0", "#65b7e466", "#5699d300"], coreColors: ["#a8f6ff", "#91d8f7b8", "#65a4d800"],
+  },
+  turbofan: {
+    length: .34, roundness: .25,
+    envelope: [[0, 1], [.25, 1.08], [.68, .93], [1, .21]],
+    core: [[0, .78], [.25, .83], [.64, .4], [1, 0]],
+    envelopeColors: ["#ed9d5bb0", "#9b654438", "#79573d00"], coreColors: ["#ffcd82db", "#d3844f67", "#9f573500"],
+  },
+  afterburner: {
+    length: .87, roundness: 1,
+    envelope: [[0, 1], [.16, 1.18], [.32, 1.14], [.58, .95], [1, .26]],
+    core: [[0, .85], [.14, 1], [.27, .24], [.4, .78], [.51, .17], [.63, .57], [.74, .12], [.82, .31], [1, 0]],
+    envelopeColors: ["#ec603bc4", "#dd603786", "#a9473200"], coreColors: ["#fff0ac", "#ff994bcf", "#ee543800"],
+  },
+  rocket: {
+    length: .83, roundness: 1,
+    envelope: [[0, 1], [.18, 1.28], [.42, 1.6], [.73, 1.52], [1, .55]],
+    core: [[0, .91], [.2, .98], [.5, .81], [1, .09]],
+    envelopeColors: ["#a585fdbc", "#9574ef66", "#6352c100"], coreColors: ["#cdb9ff", "#a691fad6", "#8e71ed00"],
+  },
+  sabre: {
+    length: .68, roundness: 1,
+    envelope: [[0, 1], [.15, 1.05], [.46, 1.27], [.74, 1.18], [1, .26]],
+    core: [[0, .92], [.14, .97], [.37, .76], [.57, .56], [1, 0]],
+    envelopeColors: ["#75c5f0cf", "#568ed588", "#5374db00"], coreColors: ["#bdeaff", "#79b7ffc6", "#6083e000"],
+  },
+};
 
 // Hull stations from the rounded nose cap to the aft bulkhead.
+// The two doors meet at the crown. The dark thermal shell wraps the leading edge.
 const x33Stations = [
   // z, half-width, crown, keel
-  [ 1.25, .052, .063, -.077],
-  [ 1.21, .143, .127, -.143],
-  [ 1.10, .203, .179, -.176],
-  [  .78, .340, .264, -.211],
-  [  .40, .486, .329, -.234],
-  [ -.04, .651, .356, -.244],
-  [ -.48, .813, .354, -.244],
-  [ -.89, .880, .338, -.244],
-  [-1.08, .818, .301, -.241],
+  [1.263, .008, .014, -.025], [1.248, .061, .071, -.087],
+  [1.216, .122, .122, -.132], [1.151, .165, .160, -.155],
+  [1.10, .203, .179, -.176], [.78, .340, .264, -.211],
+  [.596, .406, .303, -.224], [.583, .412, .306, -.224],
+  [.17, .576, .348, -.240], [-.32, .759, .356, -.244],
+  [-.746, .877, .346, -.244], [-.760, .881, .344, -.244],
+  [-.89, .880, .328, -.244], [-1.070, .824, .304, -.241], [-1.080, .818, .301, -.241],
 ];
-const ventureStarSkin = ["#e8e8e6", "#e4e4e2", "#d5d6d6", "#c5c6c6", "#404040", "#333333", "#272727"];
-const ventureStarNoseSkin = ["#555659", "#515255", "#494b4f", "#414348", "#373737", "#2d2d2d", "#242424"];
-const ventureStarBayDoors = "#c9cacc";
+const ventureStarSections = x33Stations.map(([z, width, crown, keel]) => {
+  const depth = crown - keel;
+  const half = [
+    [0, crown, z], [width * .014, crown - depth * .0003, z],
+    [width * .487, crown - depth * .038, z], [width * .504, crown - depth * .041, z],
+    [width * .74, crown - depth * .166, z], [width * .915, crown - depth * .363, z],
+    [width, crown - depth * .658, z], [width * .918, keel + depth * .118, z],
+    [width * .60, keel + depth * .025, z], [0, keel, z],
+  ];
+  return [...half, ...half.slice(1, -1).reverse().map(([x, y, z]) => [-x, y, z])];
+});
+addAircraftLoft(x33Mesh, ventureStarSections, (station, edge) => {
+  const strip = Math.min(edge, 17 - edge);
+  if (station <= 3) return strip > 5 ? "#45494f" : "#565a60";
+  if (strip >= 6) {
+    if (station === 14) return "#4c5155";
+    return strip === 6 ? "#54585b" : "#4b4e53";
+  }
+  if (strip < 3 && station >= 7 && station <= 11) {
+    const seam = strip === 0 || strip === 2 || station === 7 || station === 11;
+    return seam ? "#92999c" : "#dedfdb";
+  }
+  return "#dedfd9";
+}, { around: 2, along: 3, creases: [6, 12], smooth: true, caps: ["#4c5159", "#39414a"] });
 
 for (const side of [-1, 1]) {
   const point = (x, y, z) => [side * x, y, z];
-  const sections = x33Stations.map(([z, width, crown, keel]) => {
-    const depth = crown - keel;
-    return [
-      point(0, crown, z),
-      point(width * .47, crown - depth * .035, z),
-      point(width * .72, crown - depth * .155, z),
-      point(width * .92, crown - depth * .37, z),
-      point(width, crown - depth * .66, z),
-      point(width * .88, keel + depth * .095, z),
-      point(width * .53, keel + depth * .015, z),
-      point(0, keel, z),
-    ];
-  });
-  for (const [index, front] of sections.slice(0, -1).entries()) {
-    const back = sections[index + 1];
-    const skin = index < 2 ? ventureStarNoseSkin : ventureStarSkin;
-    skin.forEach((color, strip) => {
-      const bayDoor = strip === 0 && index >= 3 && index <= 6;
-      x33Face(bayDoor ? ventureStarBayDoors : color, front[strip], back[strip], back[strip + 1], front[strip + 1]);
-    });
+  addAircraftFoil(x33Mesh, side, [
+    [[.738, -.033, -.409], [.824, -.042, -1.112], .076],
+    [[x33HalfSpan - .040, .198, -.959], [x33HalfSpan - .046, .181, -1.173], .028],
+    [[x33HalfSpan, .204, -1.022], [x33HalfSpan - .018, .179, -1.151], .016],
+  ], ["#bec0be", "#deded9", "#a1a4a4", "#454951", "#585d61"], undefined, "#72797d");
+  addAircraftFoil(x33Mesh, side, [
+    [[.32, .287, -.550], [.32, .261, -1.113], .067],
+    [[.336, .629, -1.001], [.339, .618, -1.286], .038],
+    [[.336, .645, -1.048], [.339, .632, -1.274], .025],
+  ], ["#bec1c0", "#d9d9d3", "#92989a", "#93999e", "#b5babb"], [1, 0, 0], "#626b70");
+  addAircraftFoil(x33Mesh, side, [
+    [[.61, -.199, -1.035], [.65, -.252, -1.45], .030],
+    [[.832, -.165, -1.041], [.94, -.225, -1.43], .027],
+  ], ["#6f7378", "#6c7178", "#53585f", "#42454b", "#53575e"]);
+
+  // Two cooled ramps frame the glowing injector slots at the aft end of the fuselage.
+  const inner = .019;
+  const outer = x33Nozzle.halfWidth + .022;
+  const topInner = point(inner, .069, -1.067);
+  const topOuter = point(outer, .069, -1.067);
+  const lipInner = point(inner, .046, -1.25);
+  const lipOuter = point(outer, .046, -1.25);
+  const baseInner = point(inner, -.027, -1.25);
+  const baseOuter = point(outer, -.027, -1.25);
+  addAircraftFace(x33Mesh, { color: "#676b70", finish: "metal" }, topInner, topOuter, lipOuter, lipInner);
+  addAircraftFace(x33Mesh, { color: "#82847f", finish: "metal" }, lipInner, lipOuter, baseOuter, baseInner);
+  addAircraftFace(x33Mesh, "#55575d", baseInner, baseOuter, point(outer, -.149, -1.147), point(inner, -.149, -1.147));
+  addAircraftFace(x33Mesh, "#60626b", topOuter, point(outer, -.149, -1.147), baseOuter, lipOuter);
+  for (let slot = 0; slot < 7; slot++) {
+    const x = .036 + slot * .034;
+    addAircraftFace(x33Mesh, { color: "#242832", hot: true },
+      point(x, .026, -1.252), point(x + .024, .026, -1.252),
+      point(x + .024, -.012, -1.252), point(x, -.012, -1.252));
+    addAircraftFace(x33Mesh, "#8d8c84", point(x + .026, -.025, -1.251),
+      point(x + .029, -.025, -1.251), point(x + .025, -.143, -1.158), point(x + .022, -.143, -1.158));
   }
-  x33Face("#484a4f", ...sections[0]);
-  x33Face("#2d303b", ...sections.at(-1));
+}
 
-  // Short outboard fins, with an upward dihedral and a darker trailing control surface.
-  const leadingRoot = point(.78, -.043, -.42);
-  const leadingTip = point(x33HalfSpan, .211, -.99);
-  const trailingTip = point(x33HalfSpan - .022, .181, -1.17);
-  const trailingRoot = point(.84, -.045, -1.10);
-  const elevonRoot = point(.85, -.034, -.96);
-  const elevonTip = point(x33HalfSpan - .016, .194, -1.09);
-  x33Face("#e2e3e4", leadingRoot, leadingTip, elevonTip, elevonRoot);
-  x33Face("#66676b", elevonRoot, elevonTip, trailingTip, trailingRoot);
-  x33Face("#333333", leadingRoot, trailingRoot, trailingTip, leadingTip);
+export const spaceplaneModels = [
+  { id: "venturestar", name: "VentureStar", fuel: "LH2 + LOX", mesh: x33Mesh, exhaust: "aerospike",
+    nozzles: [-.145, .145].map((x) => ({ x, y: x33Nozzle.height, z: x33Nozzle.aft, width: .12 })) },
+  ...aircraftModels,
+];
 
-  // Tall, nearly upright swept tails close to the centerline.
-  const tailRootFront = point(.32, .328, -.57);
-  const tailRootBack = point(.32, .271, -1.10);
-  const tailTipFront = point(.332, .643, -1.02);
-  const tailTipBack = point(.332, .632, -1.29);
-  const tailHingeTop = point(.332, .639, -1.19);
-  const tailHingeBase = point(.32, .285, -.99);
-  x33Face("#e6e6e4", tailRootFront, tailTipFront, tailHingeTop, tailHingeBase);
-  x33Face("#66676b", tailHingeBase, tailHingeTop, tailTipBack, tailRootBack);
-  x33Face("#aaadb1", tailRootFront, tailRootBack, point(.30, .632, -1.29), point(.30, .643, -1.02));
-  x33Face("#c1c2c5", point(.30, .643, -1.02), point(.30, .632, -1.29), tailTipBack, tailTipFront);
+// Compile the display meshes once. Rounded surfaces carry vertex normals, while
+// the sharp edges of wings and thermal panels keep their own face normals.
+const hullTriangles = new Map(spaceplaneModels.map(({ mesh }) => {
+  const indices = new Map();
+  const vertices = [];
+  const triangles = [];
+  for (const { color, colors, points, normals, hot, finish } of mesh) {
+    const [origin, second, third] = points;
+    const [ax, ay, az] = second.map((value, axis) => value - origin[axis]);
+    const [bx, by, bz] = third.map((value, axis) => value - origin[axis]);
+    const normal = [ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx];
+    const rgb = color && hexColorChannels(color);
+    const shades = points.map((_, index) => {
+      const [nx, ny, nz] = normals?.[index] ?? normal;
+      const length = Math.hypot(nx, ny, nz) || 1;
+      const key = (-.42 * nx + .80 * ny + .43 * nz) / length;
+      const bounce = (.70 * nx - .16 * ny - .68 * nz) / length;
+      const reflection = Math.max(0, (-.39 * nx + .85 * ny + .35 * nz) / length);
+      const light = normals
+        ? .60 + .43 * Math.max(0, key) + .17 * Math.max(0, bounce)
+        : .76 + .25 * Math.abs(key);
+      const shine = finish === "metal" ? 32 * reflection ** 12 + 8 * reflection ** 3
+        : normals ? 9 * reflection ** 7 : 0;
+      return (colors?.[index] ?? rgb).map((channel, axis) =>
+        Math.min(255, channel * light + shine * [.86, .94, 1][axis]));
+    });
+    const corners = points.map((point, index) => {
+      const key = point.join(",");
+      if (!indices.has(key)) {
+        indices.set(key, vertices.length);
+        vertices.push(point);
+      }
+      return { index: indices.get(key), shade: shades[index] };
+    });
+    for (let corner = 2; corner < corners.length; corner++) {
+      triangles.push({ corners: [corners[0], corners[corner - 1], corners[corner]], hot });
+    }
+  }
+  return [mesh, { vertices, triangles }];
+}));
 
-  // Twin lower body flaps and the recessed external aerospike fairings.
-  const flapRoot = point(.60, -.207, -1.04);
-  const flapOuterRoot = point(.84, -.164, -1.05);
-  const flapOuterTip = point(.94, -.229, -1.43);
-  const flapTip = point(.65, -.252, -1.45);
-  x33Face("#44464d", flapRoot, flapOuterRoot, flapOuterTip, flapTip);
+function hexColorChannels(color) {
+  return color.slice(1, 7).match(/../g).map((part) => parseInt(part, 16));
+}
 
-  const engineTopInner = point(.013, .063, -1.08);
-  const engineTopOuter = point(.278, .063, -1.08);
-  const engineLipInner = point(.013, .040, -1.25);
-  const engineLipOuter = point(.278, .040, -1.25);
-  const engineBaseInner = point(.020, -.121, -1.25);
-  const engineBaseOuter = point(.272, -.121, -1.25);
-  x33Face("#4b4f58", engineTopInner, engineTopOuter, engineLipOuter, engineLipInner);
-  x33Face("#272a32", engineLipInner, engineLipOuter, engineBaseOuter, engineBaseInner);
-  x33Face("#41434b", engineBaseInner, engineBaseOuter, point(.272, -.160, -1.23), point(.020, -.160, -1.23));
-  x33Face("#363a43", engineTopOuter, point(.278, -.145, -1.08), engineBaseOuter, engineLipOuter);
-  x33Face("#999b9f", point(.025, .029, -1.253), point(x33Nozzle.halfWidth, .029, -1.253),
-    point(x33Nozzle.halfWidth, -.009, -1.253), point(.025, -.009, -1.253));
+function paintHullTriangle(pixels, depths, width, height, a, b, c, shadeA, shadeB, shadeC) {
+  const [ax, ay, az] = a;
+  const [bx, by, bz] = b;
+  const [cx, cy, cz] = c;
+  const area = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+  if (!Number.isFinite(area) || Math.abs(area) < 1e-8) return;
+  const startX = Math.max(0, Math.ceil(Math.min(ax, bx, cx) - .5));
+  const endX = Math.min(width - 1, Math.floor(Math.max(ax, bx, cx) - .5));
+  const startY = Math.max(0, Math.ceil(Math.min(ay, by, cy) - .5));
+  const endY = Math.min(height - 1, Math.floor(Math.max(ay, by, cy) - .5));
+  const stepA = (by - cy) / area;
+  const stepB = (cy - ay) / area;
+  const [red, green, blue] = shadeC;
+  for (let y = startY; y <= endY; y++) {
+    const dx = startX + .5 - cx;
+    const dy = y + .5 - cy;
+    let wa = stepA * dx + (cx - bx) / area * dy;
+    let wb = stepB * dx + (ax - cx) / area * dy;
+    for (let x = startX, index = y * width + startX; x <= endX; x++, index++, wa += stepA, wb += stepB) {
+      const wc = 1 - wa - wb;
+      if (Math.min(wa, wb, wc) < -1e-8) continue;
+      const depth = az * wa + bz * wb + cz * wc;
+      if (depth > depths[index]) continue;
+      depths[index] = depth;
+      const pixel = index * 4;
+      pixels[pixel] = shadeA[0] * wa + shadeB[0] * wb + red * wc;
+      pixels[pixel + 1] = shadeA[1] * wa + shadeB[1] * wb + green * wc;
+      pixels[pixel + 2] = shadeA[2] * wa + shadeB[2] * wb + blue * wc;
+      pixels[pixel + 3] = 255;
+    }
+  }
+}
+
+for (const style of Object.values(exhaustStyles)) {
+  style.hotColor = hexColorChannels(style.coreColors[0]);
 }
 
 export function createSpaceplane(canvas) {
@@ -118,6 +217,8 @@ export function createSpaceplane(canvas) {
   let firstColumn;
   let firstRow;
   let dpr;
+  let hullPixels;
+  let hullDepths;
 
   function resize() {
     const nextDpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -134,9 +235,9 @@ export function createSpaceplane(canvas) {
     grid = asciiGrid(width, height);
   }
 
-  function paintAscii(launchThrust, glyphScale, opacity) {
+  function paintAscii(launchThrust, glyphScale, opacity, exhaustPixels) {
     const { cellWidth, cellHeight, font } = grid;
-    const pixels = ink.getImageData(0, 0, raster.width, raster.height).data;
+    const pixels = hullPixels;
     const pixelScale = dpr * glyphScale;
     const snap = (value) => Math.round(value * pixelScale) / pixelScale;
     context.save();
@@ -145,13 +246,16 @@ export function createSpaceplane(canvas) {
     context.font = font;
     context.textAlign = "center";
     context.textBaseline = "middle";
-    context.shadowColor = "#69c5f280";
     for (let row = 0; row < raster.height; row += samples) {
       for (let col = 0; col < raster.width; col += samples) {
         let alpha = 0;
         let red = 0;
         let green = 0;
         let blue = 0;
+        let exhaustAlpha = 0;
+        let exhaustRed = 0;
+        let exhaustGreen = 0;
+        let exhaustBlue = 0;
         for (let y = row; y < row + samples; y++) {
           for (let x = col; x < col + samples; x++) {
             const index = (y * raster.width + x) * 4;
@@ -160,7 +264,21 @@ export function createSpaceplane(canvas) {
             red += pixels[index] * weight;
             green += pixels[index + 1] * weight;
             blue += pixels[index + 2] * weight;
+            if (exhaustPixels) {
+              const exposed = exhaustPixels[index + 3] * (1 - weight / 255);
+              exhaustAlpha += exposed;
+              exhaustRed += exhaustPixels[index] * exposed;
+              exhaustGreen += exhaustPixels[index + 1] * exposed;
+              exhaustBlue += exhaustPixels[index + 2] * exposed;
+            }
           }
+        }
+        const plume = exhaustAlpha > alpha;
+        if (plume) {
+          alpha = exhaustAlpha;
+          red = exhaustRed;
+          green = exhaustGreen;
+          blue = exhaustBlue;
         }
         const coverage = alpha / (255 * samples ** 2);
         if (coverage < .035) continue;
@@ -168,33 +286,35 @@ export function createSpaceplane(canvas) {
         green /= alpha;
         blue /= alpha;
         const lit = Math.sqrt(coverage);
-        const plume = green - red > 45 || blue - red > 68;
         if (!plume && coverage < .055) continue;
         const glyphs = plume ? ".,:;+*" : surfaceGlyphs;
-        const tone = Math.min(1, plume ? lit : (.08 + luminance(red, green, blue) / 215) * lit);
-        const glyph = glyphs[Math.round(tone * (glyphs.length - 1))];
-        const lift = 23 + 29 * lit;
         const column = firstColumn + col / samples;
         const line = firstRow + row / samples;
+        // Shade the silhouette with the same coverage-based glyphs as the surface.
+        // Use ordered variation in the character grid to break up flat color bands.
+        const grain = (((column + 2 * line) % 4) - 1.5) * .023;
+        const tone = plume ? lit : Math.max(0, Math.min(1, (.06 + luminance(red, green, blue) / 310) * lit + grain));
+        const glyph = glyphs[Math.round(tone * (glyphs.length - 1))];
         const x = snap(column * cellWidth);
         const y = snap(line * cellHeight);
         const w = snap((column + 1) * cellWidth) - x;
         const h = snap((line + 1) * cellHeight) - y;
         if (plume) {
-          const heat = Math.min(1, Math.max(0, (red - 38) / 112)) * lit;
-          context.fillStyle = `rgb(${90 + 151 * heat}, ${171 + 80 * heat}, ${224 + 31 * heat})`;
+          context.fillStyle = `rgb(${red}, ${green}, ${blue})`;
           const visibility = Math.min(1, (coverage - .035) / .26);
           context.globalAlpha = opacity * visibility * (.35 + .65 * lit);
-          context.shadowBlur = heat > .38 ? pixelScale * (.65 + launchThrust) : 0;
+          context.shadowColor = context.fillStyle;
+          context.shadowBlur = lit > .60 ? pixelScale * (.65 + launchThrust) : 0;
           context.fillText(glyph, x + w * .5, y + h * .54);
           context.shadowBlur = 0;
           context.globalAlpha = opacity;
           continue;
         }
         if (coverage >= .36) {
-          context.fillStyle = "#090812";
+          context.fillStyle = "#000";
           context.fillRect(x, y, w, h);
         }
+        const lift = 19 + 25 * lit;
         context.fillStyle = `rgb(${red * lit + lift}, ${green * lit + lift}, ${blue * lit + lift})`;
         context.fillText(glyph, x + w * .5, y + h * .54);
       }
@@ -202,76 +322,40 @@ export function createSpaceplane(canvas) {
     context.restore();
   }
 
-  function paintHull(brush, faces, lineWidth) {
-    brush.lineWidth = lineWidth;
-    brush.lineJoin = "round";
-    brush.strokeStyle = "#454649";
-    for (const { color, vertices } of faces) {
-      brush.beginPath();
-      vertices.forEach(([x, y], index) => index ? brush.lineTo(x, y) : brush.moveTo(x, y));
-      brush.closePath();
-      brush.fillStyle = color;
-      brush.fill();
-      brush.stroke();
-    }
-  }
-
-  function paintExhaustRibbon(project, profile, length, colorStops) {
-    const { halfWidth, height, aft } = x33Nozzle;
-    const [startX, startY] = project([0, height, aft]);
-    const [endX, endY] = project([0, height, aft - length]);
-    if (Math.hypot(endX - startX, endY - startY) < .01) return;
-    const gradient = ink.createLinearGradient(startX, startY, endX, endY);
-    for (const [offset, color] of colorStops) gradient.addColorStop(offset, color);
-    const outline = [
-      ...profile.map(([step, width]) => project([-halfWidth * width, height, aft - length * step])),
-      ...profile.slice().reverse().map(([step, width]) => project([halfWidth * width, height, aft - length * step])),
-    ];
-    ink.beginPath();
-    for (const [index, [x, y]] of outline.entries()) {
-      if (index === 0) ink.moveTo(x, y);
-      else ink.lineTo(x, y);
-    }
-    ink.closePath();
-    ink.fillStyle = gradient;
-    ink.fill();
-  }
-
-  function paintAerospikeExhaust(project, thrust, { launchThrust, departure }, modelSize, launchTime) {
+  function paintExhaust(project, { x, y, z, width }, style, thrust, { launchThrust, departure }) {
     const ramp = Math.min(1, thrust / .23);
-    // Ease exhaust expansion at the start of the flyby.
     const clearance = Math.min(1, departure / .022);
     const expansion = .18 + .82 * clearance * (2 - clearance);
-    const length = (.72 + 1.65 * thrust + 3.8 * launchThrust) * ramp * expansion;
-    const opacity = Math.min(1, thrust * 1.8);
-    ink.save();
-    ink.globalAlpha = opacity;
-    paintExhaustRibbon(project, exhaustEnvelope, length, exhaustEnvelopeStops);
-    paintExhaustRibbon(project, exhaustCore, length, exhaustCoreStops);
-    if (launchThrust > 0) {
-      const { halfWidth, height, aft } = x33Nozzle;
-      // Carry the highlights downstream, fading them out before each next pass.
-      const jets = 8;
-      for (let index = 0; index < jets; index++) {
-        const span = halfWidth * (2 * (index + .5) / jets - 1);
-        const phase = (launchTime * (.82 + index * .03) + index * .17) % 1;
-        const front = .04 + phase * .56;
-        const back = front + .16;
-        const [startX, startY] = project([span * (1 + front * .68), height, aft - length * front]);
-        const [endX, endY] = project([span * (1 + back * .68), height, aft - length * back]);
-        const gradient = ink.createLinearGradient(startX, startY, endX, endY);
-        gradient.addColorStop(0, "#84e7ff00");
-        gradient.addColorStop(.28, "#b5faffde");
-        gradient.addColorStop(1, "#6ac6f100");
-        ink.globalAlpha = opacity * launchThrust * .36 * Math.sin(Math.PI * phase) ** 2;
+    const length = (.72 + 1.65 * thrust + 3.8 * launchThrust) * ramp * expansion * style.length;
+    const [startX, startY] = project([x, y, z]);
+    const [endX, endY] = project([x, y, z - length]);
+    if (Math.hypot(endX - startX, endY - startY) < .01) return;
+
+    function paintRibbon(profile, colors) {
+      const gradient = ink.createLinearGradient(startX, startY, endX, endY);
+      gradient.addColorStop(0, colors[0]);
+      gradient.addColorStop(.42, colors[1]);
+      gradient.addColorStop(1, colors[2]);
+      ink.fillStyle = gradient;
+
+      // Crossed ribbons keep a round jet visible as the camera banks.
+      for (const [span, rise] of [[width, 0], [0, width * style.roundness]]) {
+        const outline = [
+          ...profile.map(([step, radius]) => project([x - span * radius, y - rise * radius, z - length * step])),
+          ...profile.slice().reverse().map(([step, radius]) => project([x + span * radius, y + rise * radius, z - length * step])),
+        ];
         ink.beginPath();
-        ink.moveTo(startX, startY);
-        ink.lineTo(endX, endY);
-        ink.strokeStyle = gradient;
-        ink.lineWidth = modelSize * .034;
-        ink.stroke();
+        ink.moveTo(outline[0][0], outline[0][1]);
+        for (const [px, py] of outline.slice(1)) ink.lineTo(px, py);
+        ink.closePath();
+        ink.fill();
       }
     }
+
+    ink.save();
+    ink.globalAlpha = Math.min(1, thrust * 1.8);
+    paintRibbon(style.envelope, style.envelopeColors);
+    paintRibbon(style.core, style.coreColors);
     ink.restore();
   }
 
@@ -284,7 +368,8 @@ export function createSpaceplane(canvas) {
     context.restore();
   }
 
-  function draw(flight, project, { modelScale, glyphScale, viewScale, centerWeight, launchTime, occluder }) {
+  function draw(flight, project, { model = spaceplaneModels[0], modelScale, glyphScale,
+    viewScale, centerWeight, occluder, fitHull }) {
     if (!size) return;
     context.clearRect(0, 0, width, height);
     const opacity = occluder?.visibility ?? 1;
@@ -295,19 +380,17 @@ export function createSpaceplane(canvas) {
     let right = -Infinity;
     let top = Infinity;
     let bottom = -Infinity;
-    const faces = x33Mesh.map(({ color, points }) => {
-      const vertices = points.map((point) => {
-        const projected = project(point);
-        const [x, y] = projected;
-        left = Math.min(left, x);
-        right = Math.max(right, x);
-        top = Math.min(top, y);
-        bottom = Math.max(bottom, y);
-        return projected;
-      });
-      const depth = vertices.reduce((sum, vertex) => sum + vertex[2], 0) / vertices.length;
-      return { color, vertices, depth };
-    }).sort((first, second) => second.depth - first.depth);
+    // Depth testing at each ASCII subsample keeps intersecting parts in order as the camera rotates.
+    const { vertices, triangles } = hullTriangles.get(model.mesh);
+    const projected = vertices.map((point) => {
+      const vertex = project(point);
+      const [x, y] = vertex;
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
+      return vertex;
+    });
     // The asymmetrical hull changes its projected bounds when the camera lags a turn.
     const shiftX = (centerX - (left + right) / 2) * centerWeight;
     const shiftY = (centerY - (top + bottom) / 2) * centerWeight;
@@ -318,17 +401,29 @@ export function createSpaceplane(canvas) {
     const columns = Math.ceil(grid.columns / glyphScale);
     const rows = Math.ceil(grid.rows / glyphScale);
     // Follow the apparent size during the intro and reuse each buffer for several frames.
-    const rasterSpan = 6 * size * viewScale * Math.min(1, Math.max(.25, modelScale * 1.5));
+    const rasterSpan = fitHull
+      ? (Math.max(right - left, bottom - top) + 2 * Math.max(cellWidth, cellHeight)) / glyphScale
+      : 6 * size * viewScale * Math.min(1, Math.max(.25, modelScale * 1.5));
     const cropColumns = Math.min(columns, 16 * Math.ceil(rasterSpan / (16 * grid.cellWidth)));
     const cropRows = Math.min(rows, 16 * Math.ceil(rasterSpan / (16 * grid.cellHeight)));
     if (raster.width !== cropColumns * samples) raster.width = cropColumns * samples;
     if (raster.height !== cropRows * samples) raster.height = cropRows * samples;
-    firstColumn = Math.max(0, Math.min(columns - cropColumns, Math.floor(centerX / cellWidth - cropColumns / 2)));
-    firstRow = Math.max(0, Math.min(rows - cropRows, Math.floor(centerY / cellHeight - cropRows / 2)));
-    ink.resetTransform();
-    ink.clearRect(0, 0, raster.width, raster.height);
-    ink.setTransform(samples / cellWidth, 0, 0, samples / cellHeight,
-      (shiftX / cellWidth - firstColumn) * samples, (shiftY / cellHeight - firstRow) * samples);
+    const rasterCenterX = fitHull ? (left + right) / 2 + shiftX : centerX;
+    const rasterCenterY = fitHull ? (top + bottom) / 2 + shiftY : centerY;
+    firstColumn = Math.max(0, Math.min(columns - cropColumns, Math.floor(rasterCenterX / cellWidth - cropColumns / 2)));
+    firstRow = Math.max(0, Math.min(rows - cropRows, Math.floor(rasterCenterY / cellHeight - cropRows / 2)));
+    const sampleCount = raster.width * raster.height;
+    if (hullDepths?.length !== sampleCount) {
+      hullDepths = new Float64Array(sampleCount);
+      hullPixels = new Uint8ClampedArray(sampleCount * 4);
+    }
+    hullDepths.fill(Infinity);
+    hullPixels.fill(0);
+    const scaleX = samples / cellWidth;
+    const scaleY = samples / cellHeight;
+    const offsetX = shiftX * scaleX - firstColumn * samples;
+    const offsetY = shiftY * scaleY - firstRow * samples;
+    const screen = projected.map(([x, y, depth]) => [x * scaleX + offsetX, y * scaleY + offsetY, depth]);
 
     if (occluder) {
       const { x, y, radius } = occluder;
@@ -339,14 +434,31 @@ export function createSpaceplane(canvas) {
       context.arc(x, y, radius, 0, Math.PI * 2);
       context.clip("evenodd");
     }
-    const modelSize = size * (1 - .32 * flight.framing) * modelScale;
+    let exhaustPixels;
+    const style = exhaustStyles[model.exhaust];
     if (thrust > 0) {
-      paintAerospikeExhaust(project, thrust, flight, modelSize, launchTime);
-      if (launchThrust > 0) paintExhaustGlow(launchThrust, modelSize, cellWidth, cellHeight, opacity);
+      ink.resetTransform();
+      ink.clearRect(0, 0, raster.width, raster.height);
+      ink.setTransform(scaleX, 0, 0, scaleY, offsetX, offsetY);
+      for (const nozzle of model.nozzles) {
+        paintExhaust(project, nozzle, style, thrust, flight);
+      }
+      if (launchThrust > 0) {
+        const modelSize = size * (1 - .32 * flight.framing) * modelScale;
+        paintExhaustGlow(launchThrust, modelSize, cellWidth, cellHeight, opacity);
+      }
+      exhaustPixels = ink.getImageData(0, 0, raster.width, raster.height).data;
     }
 
-    paintHull(ink, faces, .7 * glyphScale);
-    paintAscii(launchThrust, glyphScale, opacity);
+    const heat = Math.min(.90, thrust * 1.5);
+    const heatShade = (shade) => shade.map((channel, axis) => channel + (style.hotColor[axis] - channel) * heat);
+    for (const { corners: [a, b, c], hot } of triangles) {
+      const heated = hot && heat > 0;
+      paintHullTriangle(hullPixels, hullDepths, raster.width, raster.height,
+        screen[a.index], screen[b.index], screen[c.index],
+        heated ? heatShade(a.shade) : a.shade, heated ? heatShade(b.shade) : b.shade, heated ? heatShade(c.shade) : c.shade);
+    }
+    paintAscii(launchThrust, glyphScale, opacity, exhaustPixels);
     if (occluder) context.restore();
   }
 
