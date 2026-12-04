@@ -3,6 +3,9 @@ import { createFlightControls } from "./flight-controls.js";
 
 const departureDuration = 5.8;
 const ignitionProgress = .055;
+const emergenceStart = .097;
+const emergenceEnd = .288;
+const emergenceBoost = .95;
 const cameraFollowStart = .15;
 const cameraFollowReady = .87;
 const rearViewStart = .39;
@@ -249,7 +252,14 @@ export function createFlight(viewport, scene, invalidate, modeChanged) {
     const edgeRemaining = 1 - edgeBlend;
     const correction = edgeTime * edgeRemaining ** 3;
     const easedTime = poweredFlight + (poweredFlight < .5 ? -correction : correction);
-    const phase = Math.PI * easedTime;
+    // Compress the time around Earth's limb without changing the flight path.
+    const emergenceDuration = emergenceEnd - emergenceStart;
+    const emergence = flightClamp((easedTime - emergenceStart) / emergenceDuration, 0, 1);
+    const emergenceEnvelope = emergence * (1 - emergence);
+    const burst = 16 * emergenceEnvelope ** 2;
+    const burstSlope = 32 * emergenceEnvelope * (1 - 2 * emergence);
+    const emergenceOffset = emergence - .5;
+    const phase = Math.PI * (easedTime + emergenceBoost * emergenceDuration * emergenceOffset * burst);
     const travel = (1 - Math.cos(phase)) / 2;
     flight.position = flightCurve(points, travel);
     const tangent = flightCurve(tangents, travel);
@@ -268,13 +278,14 @@ export function createFlight(viewport, scene, invalidate, modeChanged) {
       ? points[0].map((part, axis) => part + (flight.position[axis] - part) * follow)
       : undefined;
     flight.framing = departureBlend(progress, .17, 1);
-    const phaseRate = 1 - edgeRemaining ** 3 + 3 * edgeBlend * edgeRemaining ** 2;
-    const travelRate = Math.PI * Math.sin(phase) * phaseRate / (2 * departureDuration * (1 - ignitionProgress));
+    const edgeRate = 1 - edgeRemaining ** 3 + 3 * edgeBlend * edgeRemaining ** 2;
+    const burstRate = 1 + emergenceBoost * (burst + emergenceOffset * burstSlope);
+    const travelRate = Math.PI * Math.sin(phase) * edgeRate * burstRate / (2 * departureDuration * (1 - ignitionProgress));
     const pathSpeed = Math.hypot(...tangent) * tangents.length * travelRate;
     flight.speed = progress === 1 ? 0 : 1.5 * pathSpeed / pilotSpeed;
     const ignition = departureBlend(progress, 0, ignitionProgress + .06);
     const throttleBack = departureBlend(progress, .18, .76);
-    flight.launchThrust = ignition * (1 - throttleBack);
+    flight.launchThrust = ignition * (1 - throttleBack) + .32 * burst;
   }
 
   function launch({ position: earth, radius }) {
