@@ -36,69 +36,60 @@ body { margin: 0; }
 #flight-controls {
   display: none;
   position: absolute;
-  inset: auto max(16px, env(safe-area-inset-right)) max(18px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
-  align-items: end;
-  justify-content: space-between;
+  inset: auto auto max(18px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
   pointer-events: none;
 }
 
 @media (any-pointer: coarse) {
-  #flight-controls:not([hidden]) { display: flex; }
-}
-
-#flight-stick,
-.flight-altitude button {
-  pointer-events: auto;
-  touch-action: none;
-  user-select: none;
-  -webkit-touch-callout: none;
-  border: 1px solid #a0b9cf6b;
-  background: #111726db;
-  color: #d6e3f3;
+  #flight-controls:not([hidden]) { display: block; }
 }
 
 #flight-stick {
   position: relative;
-  width: 112px;
-  height: 112px;
-  box-sizing: border-box;
+  width: clamp(92px, 28vmin, 112px);
+  aspect-ratio: 1;
+  container-type: inline-size;
   border-radius: 50%;
+  background: rgb(0 0 0 / .22);
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
-.stick-direction {
-  position: absolute;
-  font: 14px/1 ui-monospace, Menlo, monospace;
-  color: #a7bad0;
-}
-
-.stick-up, .stick-down { left: 50%; transform: translateX(-50%); }
-.stick-left, .stick-right { top: 50%; transform: translateY(-50%); }
-.stick-up { top: 5px; }
-.stick-down { bottom: 5px; }
-.stick-left { left: 6px; }
-.stick-right { right: 6px; }
-
+.stick-rim,
 .stick-thumb {
   position: absolute;
   inset: 50% auto auto 50%;
-  width: 34px;
-  height: 34px;
-  border: 1px solid #9cb7d1;
-  border-radius: 50%;
-  background: #344861;
+  margin: 0;
+  pointer-events: none;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-weight: 650;
+}
+
+.stick-rim {
+  color: rgb(255 255 255 / .46);
+  font-size: 9.6cqw;
+  line-height: 9.1cqw;
+  transform: translate(-50%, -50%);
+}
+
+.stick-thumb {
+  color: rgb(255 255 255 / .62);
+  font-size: 8px;
+  line-height: 7px;
   transform: translate(calc(-50% + var(--stick-x, 0px)), calc(-50% + var(--stick-y, 0px)));
+  transition: transform 140ms ease-out, color 120ms ease;
 }
 
-.flight-altitude { display: grid; gap: 8px; }
-
-.flight-altitude button {
-  width: 54px;
-  height: 48px;
-  border-radius: 12px;
-  font: 600 13px/1 system-ui, sans-serif;
+#flight-stick[data-active] .stick-thumb {
+  color: rgb(255 255 255 / .84);
+  transition: color 120ms ease;
 }
 
-.flight-altitude button[data-active] { background: #344861; }
+@media (prefers-reduced-motion: reduce) {
+  #flight-stick .stick-thumb { transition: none; }
+}
 
 .site-footer {
   position: fixed;

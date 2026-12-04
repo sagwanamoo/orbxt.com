@@ -27,15 +27,24 @@
     <canvas id="spaceplane" aria-hidden="true" hidden></canvas>
     <div id="flight-controls" role="group" aria-label="터치 비행 조종" hidden>
       <div id="flight-stick" role="group" aria-label="전진·후진 및 선회 조이스틱">
-        <span class="stick-direction stick-up" aria-hidden="true">↑</span>
-        <span class="stick-direction stick-down" aria-hidden="true">↓</span>
-        <span class="stick-direction stick-left" aria-hidden="true">←</span>
-        <span class="stick-direction stick-right" aria-hidden="true">→</span>
-        <span class="stick-thumb" aria-hidden="true"></span>
-      </div>
-      <div class="flight-altitude">
-        <button type="button" data-altitude="1">상승</button>
-        <button type="button" data-altitude="-1">하강</button>
+        <pre class="stick-rim" aria-hidden="true">
+     ..:+:..
+   :.       .:
+ ..           ..
+..             ..
+:               :
++               +
+:               :
+..             ..
+ ..           ..
+   :.       .:
+     ..:+:..</pre>
+        <pre class="stick-thumb" aria-hidden="true">
+ .:::.
+.:+++:.
+:+###+:
+.:+++:.
+ .:::.</pre>
       </div>
     </div>
   </main>
@@ -46,7 +55,7 @@
     <button type="submit">이동</button>
   </form>
   <p id="selection-status" class="screen-reader-only" role="status"></p>
-  <p id="flight-help" class="screen-reader-only">고정된 우주 시점에서 지구 전체와 작은 기체가 함께 보입니다. 기체가 지구에서 멀어지면 카메라가 기체를 따라갑니다. 기체가 멈추면 조종할 수 있습니다. PC에서 정지 중에는 포인터가 보이며 왼쪽 버튼을 누른 채 드래그하면 시점이 돌아갑니다. 마우스 휠을 위로 굴리면 확대하고 아래로 굴리면 축소합니다. 이동을 시작해도 배율은 유지되며 카메라가 기체 뒤로 돌아옵니다. 포인터가 잠기면 마우스로 기수를 돌릴 수 있습니다. 비행 중 포인터가 보인다면 화면을 클릭해 마우스 조향을 시작하세요. 비행 중에는 마우스 오른쪽 버튼을 누른 채 둘러볼 수 있습니다. Esc로 포인터 잠금을 풀고, 잠금이 풀린 상태에서 Esc를 누르면 태양계 지도로 돌아갑니다. 전진·후진은 기체가 향하는 방향을 기준으로 합니다. 모바일에서는 화면을 드래그해 정지한 기체 주변을 둘러볼 수 있습니다. 조이스틱을 위아래로 밀어 전진·후진하고 좌우로 밀어 선회합니다. 조이스틱을 가운데로 돌리면 새 방향으로 조종할 수 있습니다. 오른쪽 버튼으로 상승·하강합니다. 키보드에서는 W와 S 또는 위아래 방향키로 전진·후진하고, A와 D 또는 좌우 방향키로 선회합니다. 스페이스바로 상승하고 C로 하강합니다. 천체를 통과할 수 있으며 이동 입력을 놓으면 멈춥니다. R은 지구에서 다시 출발합니다.</p>
+  <p id="flight-help" class="screen-reader-only">고정된 우주 시점에서 지구 전체와 작은 기체가 함께 보입니다. 기체가 지구에서 멀어지면 카메라가 기체를 따라갑니다. 기체가 멈추면 조종할 수 있습니다. PC에서 정지 중에는 포인터가 보이며 왼쪽 버튼을 누른 채 드래그하면 시점이 돌아갑니다. 마우스 휠을 위로 굴리면 확대하고 아래로 굴리면 축소합니다. 이동을 시작해도 배율은 유지됩니다. 포인터가 잠기면 마우스로 기수를 돌릴 수 있습니다. 비행 중 포인터 잠금이 되지 않으면 화면을 드래그해 시점을 바꿀 수 있습니다. 후진 중에는 마우스 오른쪽 버튼을 누른 채 기체 방향을 유지하면서 둘러볼 수 있습니다. Esc로 포인터 잠금을 풀고, 잠금이 풀린 상태에서 Esc를 누르면 태양계 지도로 돌아갑니다. 전진하면 화면이 바라보는 방향으로 이동합니다. 위나 아래를 바라보면 그 방향으로 날아갑니다. 후진은 기체 뒤쪽으로 이동합니다. 모바일에서는 화면을 드래그해 시점을 바꿀 수 있습니다. 조이스틱을 위아래로 밀어 전진·후진하고 좌우로 밀어 선회합니다. 전진 중에는 화면을 드래그해 비행 방향을 바꿉니다. 두 손가락으로 확대·축소합니다. 키보드에서는 W와 S 또는 위아래 방향키로 전진·후진하고, A와 D 또는 좌우 방향키로 선회합니다. 천체를 통과할 수 있으며 이동 입력을 놓으면 멈춥니다. R은 지구에서 다시 출발합니다.</p>
   <a class="credits-link" href="./credits.html" aria-label="이미지 출처 및 라이선스" title="이미지 출처 및 라이선스"><span aria-hidden="true">ⓘ</span></a>
   <footer class="site-footer">2026 orbxt.com by <a href="https://github.com/sagwanamoo" target="_blank" rel="noopener">sagwanamoo</a></footer>
 </body>
