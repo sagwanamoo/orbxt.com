@@ -16,11 +16,7 @@ export function createFlightControls(container, onInput) {
     const strength = Math.min(1, Math.max(0, (travel - .12) / .80)) ** 1.35;
     stick.style.setProperty("--stick-x", `${directionX * travel * radius}px`);
     stick.style.setProperty("--stick-y", `${directionY * travel * radius}px`);
-    // Ease toward neutral around the diagonal where steering and thrust meet.
-    const verticalBias = Math.abs(directionY) - Math.abs(directionX);
-    const blend = Math.min(1, Math.abs(verticalBias) / .40);
-    const input = strength * blend ** 2 * (3 - 2 * blend);
-    onInput(verticalBias < 0 ? directionX * input : 0, verticalBias > 0 ? -directionY * input : 0);
+    onInput(directionX * strength, -directionY * strength);
   }
 
   function centerStick() {

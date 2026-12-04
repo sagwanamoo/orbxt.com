@@ -10,6 +10,7 @@ const rearViewReady = .95;
 const chaseTilt = 23 * Math.PI / 180;
 const chaseTurnTime = .11;
 const hullTurnTime = .10;
+const touchCameraTurnTime = .24;
 const lookMinElevation = -75 * Math.PI / 180;
 const lookMaxElevation = 60 * Math.PI / 180;
 const departureElevation = .66;
@@ -49,6 +50,7 @@ const forwardAt = ({ yaw, elevation }) => {
   const horizontal = Math.cos(elevation);
   return [-Math.sin(yaw) * horizontal, -Math.cos(yaw) * horizontal, -Math.sin(elevation)];
 };
+const rightAt = (yaw) => [-Math.cos(yaw), Math.sin(yaw), 0];
 const overviewOrigin = (yaw) => [overviewRadius * Math.sin(yaw), overviewRadius * Math.cos(yaw), .9];
 const rearPose = ([x, y, z]) => ({
   yaw: Math.atan2(-x, -y),
@@ -91,8 +93,9 @@ export function createFlight(viewport, scene, invalidate, modeChanged) {
   const mouseAvailable = matchMedia("(any-pointer: fine)");
   const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const touchControls = createFlightControls(controls, updateTouch);
-  let touchSteering = 0;
-  let touchThrust = 0;
+  let touchRight = 0;
+  let touchForward = 0;
+  let touchAim;
   let turnRate = 0;
   let cameraYawOffset = 0;
   let lastTime;
@@ -121,12 +124,19 @@ export function createFlight(viewport, scene, invalidate, modeChanged) {
   let bank = 0;
   let dust = 0;
 
-  const hasTouchInput = () => Boolean(touchSteering || touchThrust);
+  const hasTouchInput = () => Boolean(touchRight || touchForward);
   const mouseLocked = () => document.pointerLockElement === viewport;
   const keyboardDirections = () => new Set([...held].map((key) => movementKeys[key]));
 
+  function chaseTarget() {
+    return {
+      yaw: overview.yaw + shortAngle(course.yaw - overview.yaw),
+      elevation: flightClamp(course.elevation, lookMinElevation, lookMaxElevation),
+    };
+  }
+
   function returnToChaseView() {
-    headingTarget = { ...course, yaw: overview.yaw + shortAngle(course.yaw - overview.yaw) };
+    headingTarget = chaseTarget();
     freeLook = false;
     mouseLooking = false;
   }
@@ -187,8 +197,9 @@ export function createFlight(viewport, scene, invalidate, modeChanged) {
     keyboardMoving = false;
     mouseUnlockPending = false;
     touchControls.reset();
-    touchSteering = 0;
-    touchThrust = 0;
+    touchRight = 0;
+    touchForward = 0;
+    touchAim = undefined;
     turnRate = 0;
     cameraYawOffset = 0;
     mouseYaw = 0;
@@ -206,12 +217,19 @@ export function createFlight(viewport, scene, invalidate, modeChanged) {
     singleKeyStart = undefined;
   }
 
-  function updateTouch(steering, thrust) {
+  function updateTouch(right, forward) {
     if (!flight.active || intro) return;
     advance(performance.now());
-    touchSteering = steering;
-    touchThrust = thrust;
-    if (hasTouchInput()) singleKeyStart = undefined;
+    const wasMoving = hasTouchInput();
+    touchRight = right;
+    touchForward = forward;
+    if (hasTouchInput()) {
+      touchAim ??= viewAim();
+      singleKeyStart = undefined;
+    } else if (wasMoving) {
+      touchAim = undefined;
+      if (!drag && !freeLook && !headingTarget) returnToChaseView();
+    }
     invalidate();
   }
 
@@ -274,7 +292,7 @@ export function createFlight(viewport, scene, invalidate, modeChanged) {
     const tangent = [-outward[1], outward[0], 0];
     const departurePose = { yaw: heading + .48, elevation: departureElevation };
     const away = forwardAt(departurePose);
-    const openingRight = [-Math.cos(departurePose.yaw), Math.sin(departurePose.yaw), 0];
+    const openingRight = rightAt(departurePose.yaw);
     const openingUp = flightCross(openingRight, away);
     const aroundEarth = (right, up, depth) => earth.map((part, axis) =>
       part + radius * (right * openingRight[axis] + up * openingUp[axis] + depth * away[axis]));
@@ -499,15 +517,16 @@ export function createFlight(viewport, scene, invalidate, modeChanged) {
   function movePilot(dt) {
     if (!dt) return;
     const directions = keyboardDirections();
-    const thrust = flightClamp(Number(directions.has("forward")) - Number(directions.has("reverse")) + touchThrust, -1, 1);
-    const movingForward = thrust > 0;
-    const steering = movingForward ? 0
-      : flightClamp(Number(directions.has("right")) - Number(directions.has("left")) + touchSteering, -1, 1);
+    const touchMoving = hasTouchInput();
+    const previousAim = touchMoving ? viewAim() : undefined;
+    const thrust = Number(directions.has("forward")) - Number(directions.has("reverse"));
+    const movesWithView = touchMoving || thrust > 0;
+    const steering = movesWithView ? 0 : Number(directions.has("right")) - Number(directions.has("left"));
     let yaw = mouseYaw;
     let pitch = mousePitch;
     mouseYaw = 0;
     mousePitch = 0;
-    if (movingForward) {
+    if (movesWithView) {
       if (!freeLook || yaw || pitch) {
         headingTarget = undefined;
         freeLook = false;
@@ -531,7 +550,7 @@ export function createFlight(viewport, scene, invalidate, modeChanged) {
     } else if (mouseLooking && thrust) {
       returnToChaseView();
     }
-    if (!movingForward && freeLook && !drag) {
+    if (!movesWithView && freeLook && !drag) {
       if (!thrust && steering) {
         headingTarget = undefined;
         freeLook = false;
@@ -544,26 +563,47 @@ export function createFlight(viewport, scene, invalidate, modeChanged) {
       bank += (bankTarget - bank) * (1 - Math.exp(-dt / .095));
       if (Math.abs(bank - bankTarget) < .001) bank = bankTarget;
     }
+    const manualLook = Boolean(drag?.moved || headingTarget || yaw || pitch);
     if (headingTarget) {
       overview = turnToward(overview, headingTarget, dt, .13);
       if (overview === headingTarget) headingTarget = undefined;
     }
-    // Forward thrust uses the camera aim, including its vertical angle.
-    if (movingForward) {
+    if (movesWithView) {
       course = overview;
       if (!headingTarget) freeLook = false;
     }
     const keyTurn = steerPilot(steering, yaw, pitch, dt);
-    cameraYawOffset = movingForward ? 0 : chaseOffset(cameraYawOffset, mouseLooking ? 0 : keyTurn, dt);
-    if ((thrust < 0) !== flight.reversing) throttle = 0;
-    flight.reversing = thrust < 0;
-    const intensity = Math.abs(thrust);
+    cameraYawOffset = movesWithView ? 0 : chaseOffset(cameraYawOffset, mouseLooking ? 0 : keyTurn, dt);
+    const reversing = !touchMoving && thrust < 0;
+    if (reversing !== flight.reversing) throttle = 0;
+    flight.reversing = reversing;
+    const intensity = touchMoving ? Math.hypot(touchRight, touchForward) : Math.abs(thrust);
     if (intensity < 1e-6) {
       throttle = 0;
       flight.speed = 0;
       return;
     }
-    const direction = movingForward ? forwardAt(viewAim()) : forwardAt(course).map((part) => -part);
+    let direction;
+    if (touchMoving) {
+      const aim = viewAim();
+      const straightAhead = touchForward > 0 && Math.abs(touchRight) <= intensity * .025;
+      // Keep the gesture's heading fixed while the camera rotates to follow it.
+      if (straightAhead) touchAim = aim;
+      else if (manualLook) {
+        touchAim = {
+          yaw: touchAim.yaw + shortAngle(aim.yaw - previousAim.yaw),
+          elevation: flightClamp(touchAim.elevation + aim.elevation - previousAim.elevation, lookMinElevation, lookMaxElevation),
+        };
+      }
+      const forward = forwardAt(touchAim);
+      const right = rightAt(touchAim.yaw);
+      direction = straightAhead ? forward
+        : forward.map((part, axis) => (part * touchForward + right[axis] * touchRight) / intensity);
+      course = rearPose(direction);
+      if (!manualLook && !straightAhead) overview = turnToward(overview, chaseTarget(), dt, touchCameraTurnTime);
+    } else {
+      direction = thrust > 0 ? forwardAt(viewAim()) : forwardAt(course).map((part) => -part);
+    }
     const rampTime = Math.min(dt, (1 - throttle) * throttleRampTime);
     const nextThrottle = Math.min(1, throttle + rampTime / throttleRampTime);
     const averageThrottle = (rampTime * (throttle + nextThrottle) / 2 + dt - rampTime) / dt;
@@ -630,7 +670,7 @@ export function createFlight(viewport, scene, invalidate, modeChanged) {
     let project;
     if (view?.scale > 0) {
       const forward = forwardAt(hullPose);
-      const hullRight = [-Math.cos(hullPose.yaw), Math.sin(hullPose.yaw), 0];
+      const hullRight = rightAt(hullPose.yaw);
       const unbankedUp = flightCross(hullRight, forward);
       const right = hullRight.map((part, axis) => part * Math.cos(bank) + unbankedUp[axis] * Math.sin(bank));
       const up = flightCross(right, forward);
