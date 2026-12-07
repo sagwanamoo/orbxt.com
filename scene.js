@@ -1,21 +1,23 @@
 import { bodies, elementsAt, planetPosition, pointOnOrbit, surfaceFrameAt, turn } from "./astronomy.js";
 import { planetFrames, satellites, satelliteElements, satelliteSurfaceFrame } from "./satellites.js";
-import { createGlobeRenderer, globeDrawRadius, saturnRingRadius } from "./globes.js";
-import { asciiGrid, createAsciiRenderer, createAsciiSky, flightProjectionDepth } from "./ascii.js";
+import { createGlobeRenderer, saturnRingRadius } from "./globes.js";
+import { createAsciiRenderer, createAsciiSky, flightProjectionDepth } from "./ascii.js";
 
 const outerViewRadius = 11.85;
+const chartReference = [0, 2.76, 4.23, 5.58, 6.78, 7.75, 8.55, 10.02, 11.62];
+const chartGlobeScale = .38;
 const flightGlobeScale = .72;
 const flightFocalDistance = 22;
 const flightChartScale = .68;
 const flightSightDistance = 11;
 const flightNearPlane = .0165;
 const orbitReference = [0, .387, .723, 1, 1.524, 5.203, 9.537, 19.189, 30.070];
-const chartReference = [0, 2.76, 4.23, 5.58, 6.78, 7.75, 8.55, 10.02, 11.62];
 const chartOrbitScales = chartReference.map((radius, planet) => radius / (orbitReference[planet] || 1));
 const relativeRadii = [.075, .015, .024, .028, .018, .070, .051, .045, .045];
 const trackInk = ["#ff934b", "#a1a4b5", "#e2c184", "#6eb4fa", "#dd6946", "#e6b482", "#ead690", "#79e0c8", "#7f83ef"];
 const sceneOrigin = [0, 0, 0];
 const satelliteMaterial = 9;
+const fallbackRing = { major: 2.06, minor: .56, angle: -.38, lineWidth: .18 };
 const north = [0, 0, 1];
 const systemEntries = Object.entries(satellites).map(([planet, moons]) => [Number(planet), moons]);
 const interpolate = (from, to, part) => from + (to - from) * part;
@@ -36,23 +38,6 @@ function flightDivisor(x, y, forward, perspective) {
 
 function globeLimbDenominator(forward, limbSine) {
   return forward + Math.sqrt(1 - limbSine ** 2);
-}
-
-function openingLensCorrection([, , depth, , distance], radius, openingDistance, zoom, progress) {
-  if (depth >= 0 || distance <= radius) return 1;
-  const limb = radius / distance;
-  const firstLimb = Math.min(1, radius / openingDistance);
-  const apparentRadius = limb / globeLimbDenominator(-depth / distance, limb);
-  const firstRadius = firstLimb / globeLimbDenominator(1, firstLimb);
-  // Start the pullback on the first animated frame, ahead of the chase camera.
-  const targetSize = firstRadius * (1 - .32 * progress + .055 * Math.expm1(-18 * progress));
-  const ratio = zoom * apparentRadius / targetSize;
-  // Ease out of the correction once the flyby lens pulls back on its own.
-  const shoulder = .065;
-  const release = Math.max(0, 1 - ratio);
-  if (release >= shoulder) return 1;
-  const blend = 1 - release / shoulder;
-  return (1 - release + shoulder * blend ** 2 * (1 - blend)) / ratio;
 }
 
 function normalize(vector) {
@@ -98,102 +83,251 @@ function bodyFootprint(type, ringNormal, dx, dy) {
   return Math.max(1, saturnRingRadius * Math.sqrt(Math.max(0, 1 - alongPole ** 2)));
 }
 
-function moonOverlap(moon, occluders, ringNormal) {
-  let overlap;
-  for (const body of occluders) {
-    if (body === moon) continue;
-    const dx = moon.point[0] - body.point[0];
-    const dy = moon.point[1] - body.point[1];
-    const reach = body.radius + moon.radius;
-    const distance = Math.hypot(dx, dy);
-    if (distance > reach) {
-      if (body.type !== 6 || !ringNormal || Math.abs(ringNormal[2]) <= .006) continue;
-      if (distance > body.radius * bodyFootprint(6, ringNormal, dx, dy) + moon.radius) continue;
-      const ringRadius = Math.hypot(dx, dy, (ringNormal[0] * dx - ringNormal[1] * dy) / ringNormal[2]);
-      const margin = moon.radius / Math.abs(ringNormal[2]);
-      if (ringRadius - margin > body.radius * saturnRingRadius || ringRadius + margin < body.radius * 1.24) continue;
+function bodyExtent({ type, radius, inverted }, ringNormal, dx, dy) {
+  if (type === 0 && !ringNormal && !inverted) return radius * 1.8; // Canvas shadow.
+  const footprint = bodyFootprint(type, ringNormal, dx, dy);
+  // An inverted globe fills the outside of its limb and has no rings.
+  return radius * (inverted ? (type === 0 ? 2 - footprint : 1) : footprint);
+}
+
+function hitsSaturnRing(x, y, radius, ringNormal) {
+  x /= radius;
+  y /= radius;
+  if (!ringNormal) {
+    const { major, minor, angle, lineWidth } = fallbackRing;
+    const cosine = Math.cos(angle);
+    const sine = Math.sin(angle);
+    const distance = Math.hypot((x * cosine + y * sine) / major, (y * cosine - x * sine) / minor);
+    return Math.abs(distance - 1) <= lineWidth / (2 * minor);
+  }
+  const [nx, ny, nz] = ringNormal;
+  if (Math.abs(nz) <= .006) return false;
+  const distance = Math.hypot(x, y, (nx * x - ny * y) / nz);
+  return distance >= 1.24 && distance <= saturnRingRadius;
+}
+
+function clearBodyPosition([x, y], halfWidth, halfHeight, placed, width, height, previous) {
+  const fits = (x, y) => placed.every((other) => Math.abs(x - other.x) >= halfWidth + other.halfWidth
+    || Math.abs(y - other.y) >= halfHeight + other.halfHeight);
+  if (fits(x, y)) return [x, y];
+
+  const xs = [Math.max(halfWidth, Math.min(width - halfWidth, x))];
+  const ys = [Math.max(halfHeight, Math.min(height - halfHeight, y))];
+  for (const other of placed) {
+    const horizontal = halfWidth + other.halfWidth + .01;
+    const vertical = halfHeight + other.halfHeight + .01;
+    xs.push(other.x - horizontal, other.x + horizontal);
+    ys.push(other.y - vertical, other.y + vertical);
+  }
+  // The closest open point lies on a reserved edge or on the original x or y.
+  let position;
+  let best = Infinity;
+  for (const nextX of xs) {
+    if (nextX < halfWidth || nextX > width - halfWidth) continue;
+    for (const nextY of ys) {
+      if (nextY < halfHeight || nextY > height - halfHeight) continue;
+      const dx = nextX - x;
+      const dy = nextY - y;
+      // Favor the same side of a passing body when both sides are clear.
+      const change = previous ? (dx - previous[0]) ** 2 + (dy - previous[1]) ** 2 : 0;
+      const cost = dx ** 2 + dy ** 2 + .24 * change;
+      if (cost >= best || !fits(nextX, nextY)) continue;
+      position = [nextX, nextY];
+      best = cost;
     }
-    if (body.point[2] + body.priority > moon.point[2] + moon.priority) return "behind";
-    overlap = "front";
   }
-  return overlap;
+  return position;
 }
 
-function distantMoonVisibility(planet, { point: [x, y], radius }, disks, glyphPadding) {
-  // Small moons round to a character cell, which can make them look like
-  // surface marks when another planet passes beneath them on screen.
-  const markerWeight = Math.min(1, Math.max(0, (2 - radius / glyphPadding) / .75));
-  if (!markerWeight) return 1;
-  let visibility = 1;
-  for (const disk of disks) {
-    if (disk.planet === planet) continue;
-    const distance = Math.hypot(x - disk.point[0], y - disk.point[1]);
-    const clearance = (distance - disk.radius) * (disk.inverted ? -1 : 1) - radius;
-    const fade = Math.max(0, Math.min(1, clearance / glyphPadding));
-    visibility = Math.min(visibility, fade * fade * (3 - 2 * fade));
+function arrangeBodies(items, width, height, cellWidth, cellHeight, ringNormal, focusFor, flightView, offsets) {
+  // Include the pixels that a limb can contribute to a sampled glyph cell.
+  const feather = .275 * Math.sqrt(cellWidth * cellHeight);
+  const paddingX = Math.max(cellWidth * .55, cellWidth * .25 + feather);
+  const paddingY = Math.max(cellHeight * .55, cellHeight * .25 + feather);
+  const byDepth = (first, second) => first.point[2] + first.priority - (second.point[2] + second.priority);
+  const visible = items.filter((item) => {
+    const [x, y] = item.point;
+    if (item.inverted) {
+      const farthest = Math.hypot(Math.max(Math.abs(x), Math.abs(width - x)), Math.max(Math.abs(y), Math.abs(height - y)));
+      return farthest + Math.hypot(paddingX, paddingY) > bodyExtent(item, ringNormal, 1, 0);
+    }
+    const halfWidth = bodyExtent(item, ringNormal, 1, 0) + paddingX;
+    const halfHeight = bodyExtent(item, ringNormal, 0, 1) + paddingY;
+    return x + halfWidth >= 0 && x - halfWidth <= width && y + halfHeight >= 0 && y - halfHeight <= height;
+  });
+  // In the pilot view, body limbs can overlap or move beyond the screen edges.
+  if (flightView) {
+    offsets.clear();
+    return visible.sort(byDepth);
   }
-  return interpolate(1, visibility, markerWeight);
+
+  const priority = ({ planet, moon }) => focusFor(planet, moon);
+  const candidates = visible.sort((first, second) => priority(second) - priority(first)
+    || (first.moon < 0 ? -1 : first.moon) - (second.moon < 0 ? -1 : second.moon)
+    || first.planet - second.planet);
+
+  // Reserve an empty glyph column or row between each pair of outlines.
+  const bounds = (item) => [
+    bodyExtent(item, ringNormal, 1, 0) + paddingX + cellWidth * .51,
+    bodyExtent(item, ringNormal, 0, 1) + paddingY + cellHeight * .51,
+  ];
+  const compactRadius = Math.min(cellWidth, cellHeight) * .29;
+  const fitRadius = Math.min(width, height) * .43;
+  const fixedBodies = new Set(candidates.filter(({ planet, moon, radius, type }) => focusFor(planet, moon) > 0
+    || (moon < 0 && radius * bodyFootprint(type) > fitRadius)));
+  const byBody = new Map();
+  const placed = [];
+  const overflow = [];
+  // Preserve the projected size of the focus target and any enlarged planets.
+  for (const item of fixedBodies) {
+    const [x, y] = item.point;
+    const [halfWidth, halfHeight] = bounds(item);
+    placed.push({ x, y, halfWidth, halfHeight, item: { ...item } });
+  }
+  for (const source of candidates) {
+    if (fixedBodies.has(source)) continue;
+    const { planet, moon } = source;
+    const key = orbitKey(planet, moon);
+    const parent = moon >= 0 ? byBody.get(orbitKey(planet, -1)) : undefined;
+    const [x, y, z] = source.point;
+    let item = source;
+    if (candidates.length > 1) {
+      const maxRadius = fitRadius / bodyFootprint(source.type);
+      // An inverted limb can cover the whole viewport. Use a bounded disk when it shares the view.
+      item = source.inverted
+        ? { ...source, inverted: false, radius: Math.min(maxRadius * .58, source.radius),
+          point: [x > width / 2 ? 0 : width, y > height / 2 ? 0 : height, z] }
+        : { ...source, radius: Math.min(source.radius, maxRadius),
+          point: [x + (parent?.[0] ?? 0), y + (parent?.[1] ?? 0), z] };
+    }
+    let [halfWidth, halfHeight] = bounds(item);
+    if (item.radius !== source.radius || parent?.some(Boolean)) {
+      item.point = [Math.max(halfWidth, Math.min(width - halfWidth, item.point[0])),
+        Math.max(halfHeight, Math.min(height - halfHeight, item.point[1])), z];
+    }
+    let point = clearBodyPosition(item.point, halfWidth, halfHeight, placed, width, height, offsets.get(key));
+    if (!point) {
+      item = { ...item, radius: Math.min(compactRadius, item.radius) };
+      [halfWidth, halfHeight] = bounds(item);
+      point = clearBodyPosition(item.point, halfWidth, halfHeight, placed, width, height, offsets.get(key));
+    }
+    if (!point) {
+      if (fixedBodies.size) {
+        overflow.push({ ...item, point: source.point });
+        continue;
+      }
+      // A close-up can exhaust the free area. Give each body a separate cell in that case.
+      const columns = Math.min(candidates.length, Math.ceil(Math.sqrt(candidates.length * width / height)));
+      const columnWidth = width / columns;
+      const rowHeight = height / Math.ceil(candidates.length / columns);
+      offsets.clear();
+      return candidates.map((body, index) => ({ ...body, inverted: false,
+        radius: Math.min(body.radius, compactRadius, Math.min(columnWidth, rowHeight) * .22 / bodyFootprint(body.type)),
+        point: [(index % columns + .5) * columnWidth, (Math.floor(index / columns) + .5) * rowHeight, body.point[2]],
+      })).sort(byDepth);
+    }
+    byBody.set(key, [point[0] - x, point[1] - y]);
+    placed.push({ x: point[0], y: point[1], halfWidth, halfHeight,
+      item: { ...item, point: [...point, z] } });
+  }
+  offsets.clear();
+  for (const [key, offset] of byBody) offsets.set(key, offset);
+  return placed.map(({ item }) => item).concat(overflow).sort(byDepth);
 }
 
-function separateFlightMoon(globe, planet, disks, glyphPadding, width, height) {
-  const { point, radius } = globe;
-  const weight = Math.max(0, Math.min(1, 3 - radius / glyphPadding));
-  if (!weight || globe.inverted) return globe;
+function shiftedOrbit(project, original, shift, parentShift) {
+  const [parentX, parentY] = parentShift ?? [0, 0];
+  const [dx, dy] = shift ?? [parentX, parentY];
+  if (!dx && !dy && !parentX && !parentY) return project;
+  const correctionX = dx - parentX;
+  const correctionY = dy - parentY;
+  // The satellite's track follows its parent. Blend the remaining correction around the body.
+  const reach = Math.max(20, Math.hypot(correctionX, correctionY) * 2.5);
+  return (position) => {
+    const [x, y, depth] = project(position);
+    const distance = original ? Math.hypot(x - original[0], y - original[1]) : reach;
+    const blend = Math.max(0, 1 - distance / reach);
+    const part = blend ** 2 * (3 - 2 * blend);
+    return [x + parentX + correctionX * part, y + parentY + correctionY * part, depth];
+  };
+}
 
-  const [x, y, depth] = point;
-  const gap = radius + 2 * glyphPadding;
-  if (x < gap || x > width - gap || y < gap || y > height - gap) return globe;
-  const parent = disks.find((disk) => disk.planet === planet);
-  const limit = Math.min(width, height) * .15;
-  let nextX = x;
-  let nextY = y;
+function trackNearPoint(segments, x, y, clearance) {
+  const limit = clearance ** 2;
+  for (const [ax, ay, bx, by] of segments) {
+    if (x < Math.min(ax, bx) - clearance || x > Math.max(ax, bx) + clearance
+      || y < Math.min(ay, by) - clearance || y > Math.max(ay, by) + clearance) continue;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const fraction = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+    if ((x - ax - dx * fraction) ** 2 + (y - ay - dy * fraction) ** 2 < limit) return true;
+  }
+  return false;
+}
 
-  function clearDisk({ point: [cx, cy], radius: diskRadius }) {
-    const offsetX = nextX - cx;
-    const offsetY = nextY - cy;
-    const reach = diskRadius + gap;
-    const inside = reach ** 2 - offsetX ** 2 - offsetY ** 2;
-    if (inside <= 0) return;
-    // Keep the projected bearing so pushing past one disk does not flip
-    // which side of the next disk the moon is drawn on.
-    const dx = x - cx;
-    const dy = y - cy;
+function spaceMoonsFromTracks(placed, originalPoints, segments, width, height, cellWidth, ringNormal, offsets, blend) {
+  let moving = false;
+  for (const [key, item] of placed) {
+    if (item.moon < 0) continue;
+    const [x, y, depth] = item.point;
+    const parentKey = orbitKey(item.planet, -1);
+    const parent = placed.get(parentKey)?.point ?? originalPoints.get(parentKey);
+    if (!parent || x < 0 || x >= width || y < 0 || y >= height) {
+      offsets.delete(key);
+      continue;
+    }
+    const dx = x - parent[0];
+    const dy = y - parent[1];
     const distance = Math.hypot(dx, dy);
-    const ux = distance ? dx / distance : 0;
-    const uy = distance ? dy / distance : -1;
-    const along = offsetX * ux + offsetY * uy;
-    const shift = Math.sqrt(along ** 2 + inside) - along;
-    nextX += ux * shift;
-    nextY += uy * shift;
-  }
+    if (!distance) continue;
 
-  // A shift away from one disk can reach another disk. Resolve in a stable
-  // order so the markers follow the same edges as the camera moves.
-  for (let pass = 0; pass < 6; pass++) {
-    const lastX = nextX;
-    const lastY = nextY;
-    if (parent) clearDisk(parent);
-    for (const disk of disks) if (disk !== parent) clearDisk(disk);
-    const dx = nextX - x;
-    const dy = nextY - y;
-    const scale = Math.min(1, limit / (Math.hypot(dx, dy) || 1));
-    nextX = Math.max(gap, Math.min(width - gap, x + dx * scale));
-    nextY = Math.max(gap, Math.min(height - gap, y + dy * scale));
-    if (Math.hypot(nextX - lastX, nextY - lastY) < .01) break;
+    const clearance = Math.max(item.radius, cellWidth / 2) + 2;
+    const maxShift = cellWidth * 5;
+    const pointAt = (shift) => [x + dx / distance * shift, y + dy / distance * shift, depth];
+    const freeOfBodies = (nx, ny) => {
+      for (const other of placed.values()) {
+        if (other === item || other.opacity <= .32) continue;
+        const ox = nx - other.point[0];
+        const oy = ny - other.point[1];
+        if (Math.hypot(ox, oy) < clearance + bodyExtent(other, ringNormal, ox, oy)) return false;
+      }
+      return true;
+    };
+    const fits = (nx, ny) => nx >= clearance && nx <= width - clearance && ny >= clearance && ny <= height - clearance
+      && !trackNearPoint(segments, nx, ny, clearance) && freeOfBodies(nx, ny);
+
+    let target = 0;
+    if (trackNearPoint(segments, x, y, clearance)) {
+      for (let shift = 2; shift <= maxShift; shift += 2) {
+        if (fits(...pointAt(shift))) { target = shift; break; }
+        if (shift < distance / 2 && fits(...pointAt(-shift))) { target = -shift; break; }
+      }
+    }
+    const prior = offsets.get(key) ?? 0;
+    const offset = Math.abs(prior - target) < .15 ? target : interpolate(prior, target, blend);
+    const point = pointAt(offset);
+    if (offset && freeOfBodies(...point)) {
+      item.point = point;
+      offsets.set(key, offset);
+      if (offset !== target) moving = true;
+    } else {
+      offsets.delete(key);
+    }
   }
-  if (nextX === x && nextY === y) return globe;
-  return { ...globe, point: [interpolate(x, nextX, weight), interpolate(y, nextY, weight), depth] };
+  for (const key of offsets.keys()) if (!placed.has(key)) offsets.delete(key);
+  return moving;
 }
 
-function drawGlobeFallback(context, body, index, [x, y], radius, light, opacity, flatLight, inverted, [width, height]) {
+function drawGlobeFallback(context, body, index, [x, y], radius, light, opacity, flatLight, inverted, [width, height], launchAir = 0) {
   context.save();
   context.globalAlpha = opacity;
   if (index === 6 && !inverted) {
+    const { major, minor, angle, lineWidth } = fallbackRing;
     context.globalAlpha = opacity * interpolate(1, .70, flatLight);
     context.strokeStyle = "#bc9a6fc2";
-    context.lineWidth = radius * .18;
+    context.lineWidth = radius * lineWidth;
     context.beginPath();
-    context.ellipse(x, y, radius * 2.06, radius * .56, -.38, 0, turn);
+    context.ellipse(x, y, radius * major, radius * minor, angle, 0, turn);
     context.stroke();
     context.globalAlpha = opacity;
   }
@@ -231,6 +365,12 @@ function drawGlobeFallback(context, body, index, [x, y], radius, light, opacity,
   }
   context.arc(x, y, radius, 0, turn);
   context.fill(inverted ? "evenodd" : "nonzero");
+  if (launchAir > 0) {
+    context.globalAlpha = opacity * launchAir * .45;
+    context.strokeStyle = "#72caff";
+    context.lineWidth = radius * .017;
+    context.stroke();
+  }
   context.restore();
 }
 
@@ -254,7 +394,6 @@ export function createScene(viewport, starsCanvas, assetsReady) {
   let pixelRatio = 0;
   let rasterX = 1;
   let rasterY = 1;
-  let glyphPadding;
   let sampleBuffer;
   let shortSide = 0;
   let baseline = 0;
@@ -271,6 +410,9 @@ export function createScene(viewport, starsCanvas, assetsReady) {
   let fixedFrame;
   let flightView;
   const orbitHighlights = new Map();
+  const bodyOffsets = new Map();
+  const moonSpacingOffsets = new Map();
+  let moonSpacingTime;
   let lastHighlightFrame;
 
   function resizeFallback() {
@@ -325,6 +467,9 @@ export function createScene(viewport, starsCanvas, assetsReady) {
     pixelRatio = dpr;
     fixedFrame = undefined;
     flightView = undefined;
+    bodyOffsets.clear();
+    moonSpacingOffsets.clear();
+    moonSpacingTime = undefined;
     shortSide = Math.min(width, height);
     portrait = width < 620 ? Math.max(0, Math.min(1, (height / Math.max(1, width) - 1.25) / .48)) : 0;
     const roll = portrait * Math.PI * .46;
@@ -336,8 +481,6 @@ export function createScene(viewport, starsCanvas, assetsReady) {
     bodyScale = Math.max(.66, Math.min(1.18, width / 970, height / 620));
     // Keep the camera framed in the chart area while drawing past its edge.
     const samples = ascii.resize(renderWidth, renderHeight, dpr);
-    const { cellWidth, cellHeight } = asciiGrid(renderWidth, renderHeight);
-    glyphPadding = Math.hypot(cellWidth, cellHeight) / 2;
     rasterX = samples.sampleWidth / Math.max(1, renderWidth);
     rasterY = samples.sampleHeight / Math.max(1, renderHeight);
     sampleBuffer = samples.pixels;
@@ -356,11 +499,8 @@ export function createScene(viewport, starsCanvas, assetsReady) {
     return portrait * Math.PI * .46 * rollFactor;
   }
 
-  function rotationInput(dx, dy, rollFactor = 1) {
-    const roll = cameraRoll(rollFactor);
-    const cosine = Math.cos(roll);
-    const sine = Math.sin(roll);
-    return [dx * cosine - dy * sine, dx * sine + dy * cosine];
+  function rotationInput(dx, dy) {
+    return [dx * cosRoll - dy * sinRoll, dx * sinRoll + dy * cosRoll];
   }
 
   function easeOrbitHighlight(hover, time, reducedMotion) {
@@ -395,7 +535,7 @@ export function createScene(viewport, starsCanvas, assetsReady) {
 
   function nominalFocusZoom(planet) {
     const detailRadius = shortSide * (planet === 0 ? .146 : planet === 6 ? .112 : .132);
-    return Math.max(1.35, detailRadius / basePlanetRadius(planet));
+    return Math.max(1.35, detailRadius / (basePlanetRadius(planet) * chartGlobeScale));
   }
 
   function trace({ points, sample }, project, opacity, clipToViewport, projectFlightTrack, wideFlight) {
@@ -484,9 +624,10 @@ export function createScene(viewport, starsCanvas, assetsReady) {
       moonPaths.set(planet, elements.map((element) => sampleOrbit(element, 96)));
     }
 
-    const clearance = basePlanetRadius(planet) * (planet === 6 ? saturnRingRadius : 1.22);
-    const margin = (clearance + 2) / baseline + (flight ? .30 : 0);
-    const spread = Math.min(24, shortSide * .047) / baseline * (flight ? 2.4 : 1);
+    const parentSize = basePlanetRadius(planet) * (flight ? 1 : chartGlobeScale);
+    const clearance = parentSize * (planet === 6 ? saturnRingRadius : 1.22);
+    const margin = (clearance + (flight ? 2 : 6)) / baseline + (flight ? .30 : 0);
+    const spread = flight ? Math.min(24, shortSide * .047) / baseline * 2.4 : Math.min(10, shortSide * .022) / baseline;
 
     return moons.map((body, moon) => {
       const fraction = Math.sqrt(body.radius / 2631.2);
@@ -517,16 +658,17 @@ export function createScene(viewport, starsCanvas, assetsReady) {
     const positions = [sceneOrigin, ...elements.map(planetPosition)];
     const displayPositions = [sceneOrigin, ...positions.slice(1).map((position, index) => landscapePoint(position, index + 1))];
     const flightOrigin = camera.flightPosition;
-    const pilotView = camera.pilotView ?? 0;
-    const closeup = camera.closeup ?? 0;
     const flightProjection = Boolean(flightOrigin);
+    const pilotView = camera.pilotView ?? 0;
     const approach = (distance, near, far) => {
       const amount = Math.min(1, Math.max(0, (far - distance) / (far - near)));
-      return Math.max(pilotView, closeup) * amount ** 2 * (3 - 2 * amount);
+      return amount ** 2 * (3 - 2 * amount);
     };
-    const follow = camera.follow ?? 1;
+    const departure = camera.departure ?? 1;
     const projectionOrigin = camera.launchCameraPosition ?? flightOrigin;
-    const roll = cameraRoll(camera.rollFactor ?? 1);
+    const distantReveal = Math.max(0, (departure - .48) / .52);
+    const surroundings = distantReveal ** 2 * (3 - 2 * distantReveal);
+    const roll = flightProjection ? 0 : cameraRoll(1);
     const worldElevation = interpolate(camera.elevation, camera.aimElevation ?? camera.elevation, pilotView ** 2);
     const view = cameraTransform(camera.yaw, worldElevation, Math.cos(roll), Math.sin(roll));
     const { focus, viewScale, panX, panY, zoom } = camera;
@@ -557,18 +699,20 @@ export function createScene(viewport, starsCanvas, assetsReady) {
 
     const systems = new Map();
     for (const [planet, moons] of systemEntries) {
-      if (familyFocus(planet) === 0 && moonVisibility(planet) <= .003) continue;
-      systems.set(planet, layoutMoons(planet, moons, day, displayPositions[planet], Boolean(flightOrigin)));
+      systems.set(planet, layoutMoons(planet, moons, day, displayPositions[planet], flightProjection));
     }
     const chartScale = baseline * flightChartScale;
+    const mapBodyScale = flightOrigin ? 1 : chartGlobeScale;
     const moonRadius = (size) => size / chartScale;
 
     const cameraDistance = outerViewRadius * 4.6;
-    function flightChartPoint(coordinate, origin, transform, perspective = 0) {
+    function flightChartPoint(coordinate, origin, transform, perspective = 0, clipForward = true) {
       const [x, y, depth] = flightCameraPoint(coordinate, origin, transform);
       const distance = Math.hypot(x, y, depth);
       const forward = flightForward(depth, perspective);
-      const divisor = forward < flightNearPlane ? 0 : flightDivisor(x, y, forward, perspective);
+      const projected = flightDivisor(x, y, forward, perspective);
+      const divisor = (clipForward && forward < flightNearPlane) || projected < flightNearPlane / flightSightDistance
+        ? 0 : projected;
       // Rotation changes where a globe is seen. Distance controls its angular size.
       const angularScale = flightSightDistance / Math.max(distance, flightNearPlane);
       const apparent = interpolate(flightFocalDistance / (flightFocalDistance + distance), angularScale, perspective);
@@ -576,7 +720,6 @@ export function createScene(viewport, starsCanvas, assetsReady) {
     }
 
     function chartPoint(coordinate) {
-      // Keep the same world projection from the close-up through the handoff.
       if (flightProjection) return flightChartPoint(coordinate, projectionOrigin, view, 1);
       const [x, y, depth] = view(coordinate);
       const scale = baseline * cameraDistance / (cameraDistance - depth);
@@ -584,15 +727,15 @@ export function createScene(viewport, starsCanvas, assetsReady) {
     }
 
     chartBodies = new Map(displayPositions.map((position, planet) => [
-      orbitKey(planet, -1), { point: chartPoint(position), size: basePlanetRadius(planet) },
+      orbitKey(planet, -1), { point: chartPoint(position), size: basePlanetRadius(planet) * mapBodyScale },
     ]));
     function chartMoonLayout(planet, layout) {
       for (const entry of layout) {
-        chartBodies.set(orbitKey(planet, entry.moon), { point: chartPoint(entry.position), size: entry.size });
+        chartBodies.set(orbitKey(planet, entry.moon), { point: chartPoint(entry.position), size: entry.size * mapBodyScale });
       }
     }
     chartMoonSystem = (planet, moons) =>
-      chartMoonLayout(planet, layoutMoons(planet, moons, day, displayPositions[planet], Boolean(flightOrigin)));
+      chartMoonLayout(planet, layoutMoons(planet, moons, day, displayPositions[planet], flightProjection));
     for (const [planet, layout] of systems) chartMoonLayout(planet, layout);
     let aimX = 0;
     let aimY = 0;
@@ -609,20 +752,13 @@ export function createScene(viewport, starsCanvas, assetsReady) {
           const angle = cameraRoll(pose.rollFactor);
           const transform = cameraTransform(pose.yaw, pose.elevation, Math.cos(angle), Math.sin(angle));
           const perspective = (1 - pose.rollFactor) ** 2;
-          return fitSystem((coordinate) => flightChartPoint(coordinate, pose.position ?? plan.position, transform, perspective), height * pose.pan);
+          return fitSystem((coordinate) => flightChartPoint(coordinate, plan.position, transform, perspective), height * pose.pan);
         }));
         fixedFrame = { plan, scale };
       }
       // Keep even the corners inside the forward hemisphere on wide viewports.
       const minimumScale = Math.hypot(width, height) * .335 / (chartScale * flightSightDistance);
-      const flightLens = Math.max(fixedFrame.scale, minimumScale);
-      const openingLens = shortSide * .46 / (chartScale * flightSightDistance);
-      magnification *= interpolate(flightLens, openingLens, closeup);
-      if (closeup > 0) {
-        const { point } = chartBodies.get(orbitKey(3, -1));
-        magnification *= openingLensCorrection(point, flightPlanetRadius(3), plan.openingEarthDistance,
-          magnification / openingLens, camera.departureProgress);
-      }
+      magnification *= Math.max(fixedFrame.scale, minimumScale);
     }
     const flightScale = chartScale * magnification;
     const flightFocal = flightScale * flightSightDistance;
@@ -682,6 +818,7 @@ export function createScene(viewport, starsCanvas, assetsReady) {
     } : undefined;
     const skyEdgeCosine = (1 - skyRadius ** 2) / (1 + skyRadius ** 2);
     const skyEdgeSine = 2 * skyRadius / (1 + skyRadius ** 2);
+    const closeHorizon = Math.max(1.45, Math.hypot(1, skyRadius));
     function globeProjection(point, size, worldRadius, footprint) {
       const [x, y, depth, , distance] = point;
       if (!flightProjection) return { point: projectPoint(point), radius: size * magnification, opacity: 1 };
@@ -693,23 +830,35 @@ export function createScene(viewport, starsCanvas, assetsReady) {
       const limbSine = Math.min(1, worldRadius / distance);
       const forward = -depth / distance;
       const extent = Math.min(1, limbSine * footprint);
-      const viewLimit = Math.sqrt(1 - extent ** 2) * skyEdgeCosine - extent * skyEdgeSine;
-      if (forward < viewLimit) return;
+      const extentCosine = Math.sqrt(1 - extent ** 2);
+      const viewLimit = extentCosine * skyEdgeCosine - extent * skyEdgeSine;
+      // Once the limb can reach the rear pole, no viewing direction can exclude it here.
+      if (skyEdgeCosine >= -extentCosine && forward < viewLimit) return;
 
       // Stereographic projection maps the horizon of a spherical body to a circle.
       // Its center moves relative to the projected world point as the limb grows.
-      const denominator = globeLimbDenominator(forward, limbSine);
+      const limbCosine = Math.sqrt(1 - limbSine ** 2);
+      const denominator = forward + limbCosine;
       const inverted = denominator < 0;
       const signedScale = 2 * flightFocal / ((inverted ? -1 : 1) * Math.max(1e-5, Math.abs(denominator)));
-      const radius = Math.abs(signedScale) * limbSine;
       const centerX = width / 2 + panX + signedScale * x / (chartScale * distance);
       const centerY = height / 2 + panY + signedScale * y / (chartScale * distance);
-      return { point: [centerX, centerY, depth], radius, opacity, inverted };
+      // Limit wide-angle stretching without moving the globe or flattening a close horizon.
+      const projectedScale = Math.abs(signedScale);
+      const centeredScale = 2 * flightFocal / (1 + limbCosine);
+      const stretch = Math.max(0, projectedScale / centeredScale - 1);
+      const limitedScale = centeredScale * (1 + stretch / (1 + 4 * stretch));
+      // A limb visible as it crosses the projection pole must keep its full size on both sides.
+      const nearLimb = inverted ? 1 : approach(distance / worldRadius, closeHorizon, 2.5);
+      const radius = interpolate(limitedScale, projectedScale, nearLimb) * limbSine;
+      // This lens can see past 90°. Occlusion follows distance along the view ray.
+      return { point: [centerX, centerY, -distance], radius, opacity, inverted };
     }
     if (flightOrigin) {
       // Aim the world view along the flight path while keeping the elevated hull view.
       const shipView = cameraTransform(camera.yaw, camera.elevation, Math.cos(roll), Math.sin(roll));
-      const projectShip = (position) => flightChartPoint(position, projectionOrigin, shipView, closeup);
+      const shipPerspective = 1 - (camera.follow ?? 1);
+      const projectShip = (position) => flightChartPoint(position, projectionOrigin, shipView, shipPerspective, false);
       const divisor = projectShip(flightOrigin)[5];
       flightView = {
         project: (position) => projectPoint(projectShip(position)),
@@ -741,9 +890,13 @@ export function createScene(viewport, starsCanvas, assetsReady) {
     const dashGap = width < 620 ? 9.8 : 16;
     if (showOrbits) ink.setLineDash([dashLength, dashGap]);
     const highlightedOrbits = [];
+    const orbitQueue = [];
     const trackFade = interpolate(1, .43, hoverStrength);
     function drawOrbit(planet, moonIndex, path, projectOrbit, color, opacity) {
-      if (!showOrbits) return;
+      if (showOrbits && opacity > .003) orbitQueue.push({ planet, moonIndex, path, project: projectOrbit, color, opacity });
+    }
+
+    function paintOrbit({ planet, moonIndex, path, color, opacity }, projectOrbit) {
       const strength = emphasis(planet, moonIndex);
       const hover = hoverFor(planet, moonIndex);
       const brightness = interpolate(opacity * trackFade, .84 + .16 * hover, strength);
@@ -755,7 +908,7 @@ export function createScene(viewport, starsCanvas, assetsReady) {
       }
     }
 
-    const orbitOpacity = solarVisibility * interpolate(.41 + .06 * portrait,
+    const orbitOpacity = surroundings * solarVisibility * interpolate(.41 + .06 * portrait,
       interpolate(.23, .17, familyFocus(6)), progress);
     for (const [index, path] of planetPaths.entries()) {
       const planet = index + 1;
@@ -768,34 +921,28 @@ export function createScene(viewport, starsCanvas, assetsReady) {
     const items = [];
     for (const [type, body] of bodies.entries()) {
       const focus = familyFocus(type);
+      const visibility = type === 3 ? 1 : surroundings;
+      if (visibility <= .003) continue;
       const { point, size } = chartBodies.get(orbitKey(type, -1));
       const depthRadius = flightOrigin ? flightPlanetRadius(type) : undefined;
       const globe = globeProjection(point, size * (flightOrigin ? flightGlobeScale : 1), depthRadius, bodyFootprint(type));
       if (!globe) continue;
       const opacity = interpolate(solarVisibility * interpolate(1, .63, progress),
-        interpolate(1, .94, moonProgress), focus) * globe.opacity;
+        interpolate(1, .94, moonProgress), focus) * visibility * globe.opacity;
       if (opacity <= .003) continue;
       const { point: projected, radius, inverted } = globe;
       const nearby = flightOrigin ? approach(point[4], 1.2, 6.6) : 0;
-      if (type === 3 && flightView && follow < 1 && flightCameraPoint(flightOrigin, displayPositions[3], view)[2] < 0) {
-        const [shipX, shipY] = flightView.project(flightOrigin);
-        const separation = Math.hypot(shipX - projected[0], shipY - projected[1]);
-        const emergence = Math.max(0, Math.min(1, (separation / radius - .55) / .71));
-        const visibility = emergence ** 3 * (10 + emergence * (-15 + 6 * emergence));
-        flightView.occluder = { x: projected[0], y: projected[1], radius, visibility };
-      }
+      const atmosphere = type === 3 && camera.launchCameraPosition ? approach(point[4] / depthRadius, 2.8, 5) : 0;
       items.push({
         body, type, planet: type, moon: -1, opacity,
-        point: projected, radius, depthRadius, inverted, nearbyFill: nearby * .16,
+        point: projected, radius, depthRadius, inverted, launchAir: atmosphere, nearbyFill: nearby * .16,
         priority: backgroundDepth * (1 - focus),
         light: sunlight[type], axis: planetFrames[type]?.[2] ?? north,
       });
     }
-    const planetDisks = flightOrigin && items.filter(({ opacity }) => opacity >= .32);
-    const solidDisks = planetDisks && planetDisks.filter(({ inverted }) => !inverted);
     for (const [planet, layout] of systems) {
       const focus = familyFocus(planet);
-      const familyVisibility = moonVisibility(planet);
+      const familyVisibility = moonVisibility(planet) * surroundings;
       if (familyVisibility <= .003) continue;
       const parentDistance = chartBodies.get(orbitKey(planet, -1)).point[4];
       const nearbyFamily = flightOrigin ? approach(parentDistance, 2.2, 7) : 0;
@@ -808,20 +955,57 @@ export function createScene(viewport, starsCanvas, assetsReady) {
         drawOrbit(planet, entry.moon, entry.path, projectMoonOrbit, "#91cbd9", lineOpacity);
         const { point, size } = chartBodies.get(orbitKey(planet, entry.moon));
         const depthRadius = flightOrigin ? moonRadius(size) : undefined;
-        const projected = globeProjection(point, size, depthRadius, 1);
-        if (!projected) continue;
-        const globe = solidDisks ? separateFlightMoon(projected, planet, solidDisks, glyphPadding, renderWidth, renderHeight) : projected;
-        const separation = planetDisks ? distantMoonVisibility(planet, globe, planetDisks, glyphPadding) : 1;
-        const opacity = visibility * interpolate(.92, 1, focus) * globe.opacity * separation;
+        const globe = globeProjection(point, size, depthRadius, 1);
+        if (!globe) continue;
+        const isEarthMoon = flightOrigin && entry.body.name === "Moon";
+        const opacity = Math.max(.57 * surroundings, visibility)
+          * (flightProjection ? 1 : interpolate(.92, 1, focus)) * globe.opacity;
         if (opacity <= .003) continue;
         const nearby = flightOrigin ? approach(point[4], .5, 4.5) : 0;
         items.push({
           body: entry.body, type: satelliteMaterial, planet, moon: entry.moon,
           opacity,
-          point: globe.point, radius: globe.radius, inverted: globe.inverted, depthRadius, nearbyFill: nearby * .26,
+          point: globe.point, radius: globe.radius, inverted: globe.inverted, depthRadius,
+          nearbyFill: Math.max(nearby * .26, isEarthMoon ? .64 : 0),
           priority: backgroundDepth * (1 - focus) + weight * cameraDistance,
           light: sunlight[planet], axis: north, frame: entry.frame,
         });
+      }
+    }
+    const renderItems = arrangeBodies(items, renderWidth, renderHeight, 2 / rasterX, 2 / rasterY, ringForFit,
+      focusFor, flightProjection, bodyOffsets);
+    let moonSpacingMoving = false;
+    if (showOrbits) {
+      const originalPoints = new Map(items.map(({ planet, moon, point }) => [orbitKey(planet, moon), point]));
+      const placed = new Map(renderItems.map((item) => [orbitKey(item.planet, item.moon), item]));
+      const shiftFor = (key) => {
+        const item = placed.get(key);
+        if (!item) return;
+        const [x, y] = originalPoints.get(key);
+        return [item.point[0] - x, item.point[1] - y];
+      };
+      const projectTrack = ({ planet, moonIndex, project }) => {
+        const key = orbitKey(planet, moonIndex);
+        const parentShift = moonIndex >= 0 ? shiftFor(orbitKey(planet, -1)) : undefined;
+        return shiftedOrbit(project, originalPoints.get(key), shiftFor(key), parentShift);
+      };
+      if (!flightProjection) {
+        const segments = orbitQueue.filter(({ moonIndex }) => moonIndex < 0).flatMap((orbit) => {
+          const points = orbit.path.points.map(projectTrack(orbit));
+          return points.map(([x, y], index) => {
+            const [nextX, nextY] = points[(index + 1) % points.length];
+            return [x, y, nextX, nextY];
+          });
+        });
+        const elapsed = Math.max(0, Math.min(34, time - (moonSpacingTime ?? time)));
+        const blend = reducedMotion || moonSpacingTime === undefined ? 1 : -Math.expm1(-elapsed / 55);
+        moonSpacingTime = time;
+        // Keep each moon on its existing bearing from its parent.
+        moonSpacingMoving = spaceMoonsFromTracks(placed, originalPoints, segments, width, height, 2 / rasterX,
+          ringForFit, moonSpacingOffsets, blend);
+      }
+      for (const orbit of orbitQueue) {
+        paintOrbit(orbit, flightProjection ? orbit.project : projectTrack(orbit));
       }
     }
     highlightedOrbits.sort((first, second) => first.hover - second.hover || first.strength - second.strength);
@@ -840,28 +1024,26 @@ export function createScene(viewport, starsCanvas, assetsReady) {
     ink.globalAlpha = 1;
     ink.setLineDash([]);
 
-    const occluders = items.filter((item) => item.opacity >= .30
-      && (item.moon < 0 || focusFor(item.planet, item.moon) > .25));
-    items.sort((first, second) => first.point[2] + first.priority - second.point[2] - second.priority);
     const dimensions = [renderWidth, renderHeight, Math.sqrt(rasterX * rasterY)];
     const surfaceDepth = flightOrigin && globeRenderer?.surfaceDepth;
+    // Fit the depth buffer to the visible bodies, including Saturn's nearer and farther arcs.
+    const depthRange = surfaceDepth ? 2.02 * Math.max(1, ...renderItems.map((item) =>
+      Math.abs(item.point[2] + item.priority) + item.depthRadius * bodyFootprint(item.type))) : 0;
     visibleBodies = [];
-    for (const item of items) {
-      const { body, type, planet, moon: moonIndex, opacity, point, radius, light, axis, inverted } = item;
-      const padding = radius * globeDrawRadius;
-      if (!inverted && (point[0] + padding < 0 || point[0] - padding > renderWidth
-        || point[1] + padding < 0 || point[1] - padding > renderHeight)) continue;
-      const flatLight = Math.max(focusFor(planet, moonIndex), item.nearbyFill ?? 0);
-      if (opacity > .32) {
-        const contour = !flightOrigin && moonIndex >= 0 && moonOverlap(item, occluders, ringForFit);
-        if (contour) ascii.putMoonContour(point, radius, contour === "behind", light, flatLight);
-        visibleBodies.push({ planet, moon: moonIndex, point, radius, contour });
-      }
+    for (const item of renderItems) {
+      const { body, type, planet, moon: moonIndex, point, radius, light, axis, inverted, opacity } = item;
+      const flatLight = Math.max(focusFor(planet, moonIndex), (item.launchAir ?? 0) * .2, item.nearbyFill ?? 0);
+      if (opacity > .32) visibleBodies.push({ planet, moon: moonIndex, point, radius, inverted, ringNormal: ringForFit });
       const depth = surfaceDepth ? {
         center: point[2] + item.priority,
         radius: item.depthRadius,
+        range: depthRange,
       } : undefined;
-      if (!inverted) ascii.putBody(point, radius, type, opacity, light, flatLight, depth);
+      if (!inverted) {
+        const orbitFootprint = showOrbits
+          ? [bodyExtent(item, ringForFit, 1, 0), bodyExtent(item, ringForFit, 0, 1)] : undefined;
+        ascii.putBody(point, radius, type, opacity, light, flatLight, depth, orbitFootprint);
+      }
       const guideStrength = hoverFor(planet, moonIndex) * (1 - flatLight);
       if (guideStrength > 0) {
         ascii.putBodyGuide(point, radius * bodyFootprint(type, ringForFit, 1, 0), type, guideStrength);
@@ -869,9 +1051,9 @@ export function createScene(viewport, starsCanvas, assetsReady) {
       if (globeRenderer) {
         const frame = item.frame ?? surfaceFrameAt(type, day);
         globeRenderer.setSurfaceFrame(frame.map(view));
-        globeRenderer.draw(body, type, point, radius, dimensions, light, ringNormal, normalize(view(axis)), opacity, flatLight, depth, inverted);
+        globeRenderer.draw(body, type, point, radius, dimensions, light, ringNormal, normalize(view(axis)), opacity, flatLight, depth, inverted, item.launchAir);
       } else {
-        drawGlobeFallback(fallbackInk, body, type, point, radius, light, opacity, flatLight, inverted, dimensions);
+        drawGlobeFallback(fallbackInk, body, type, point, radius, light, opacity, flatLight, inverted, dimensions, item.launchAir);
       }
     }
 
@@ -880,28 +1062,24 @@ export function createScene(viewport, starsCanvas, assetsReady) {
       ? globeRenderer.readPixels(sampleBuffer)
       : fallbackInk.getImageData(0, 0, fallback.width, fallback.height).data;
     ascii.paint(trackPixels, globePixels, Boolean(globeRenderer));
-    return highlightMoving;
+    return highlightMoving || moonSpacingMoving;
   }
 
   function hitBody(x, y, touch) {
-    let moonHit;
-    let moonDistance = Infinity;
-    for (const { point, planet, moon, radius, contour } of visibleBodies) {
-      if (!contour) continue;
-      const distance = Math.hypot(x - point[0], y - point[1]);
-      if (distance <= Math.max(radius, touch ? 10 : 7) && distance <= moonDistance) {
-        moonHit = { planet, moon };
-        moonDistance = distance;
-      }
-    }
-    if (moonHit) return moonHit;
-
     let nearest;
     let nearestDistance = Infinity;
     for (let index = visibleBodies.length - 1; index >= 0; index--) {
-      const { point, planet, moon, radius } = visibleBodies[index];
-      const distance = Math.hypot(x - point[0], y - point[1]);
-      if (distance <= radius) return { planet, moon };
+      const { point, planet, moon, radius, inverted, ringNormal } = visibleBodies[index];
+      const dx = x - point[0];
+      const dy = y - point[1];
+      const distance = Math.hypot(dx, dy);
+      if (inverted) {
+        if (distance >= radius) return { planet, moon };
+        continue;
+      }
+      if (distance <= radius || (planet === 6 && moon < 0 && hitsSaturnRing(dx, dy, radius, ringNormal))) {
+        return { planet, moon };
+      }
       const reach = moon >= 0 ? (touch ? 15 : 8) : (touch ? 19 : 11);
       if (distance <= Math.max(radius + 4, reach) && distance < nearestDistance) {
         nearest = { planet, moon };
@@ -944,7 +1122,7 @@ export function createScene(viewport, starsCanvas, assetsReady) {
   }
 
   return {
-    resize, draw, hitBody, focusZoom, rotationInput, cameraRoll,
+    resize, draw, hitBody, focusZoom, rotationInput,
     prepareEarth: () => globeRenderer?.prepareSurface(bodies[3].name),
     earthAt(day) {
       return {

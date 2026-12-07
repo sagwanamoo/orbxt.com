@@ -22,8 +22,6 @@ const sampleSize = 2;
 const maxAlpha = 255 * sampleSize * sampleSize;
 const colorCount = 32 ** 3;
 const moonMarkerStart = 128 * colorCount;
-const hiddenMoonFlag = 4096;
-const outlinedMoonFlag = 8192;
 const shades = [];
 const shadeChannel = (value) => Math.min(31, Math.max(0, Math.round(value / 8)));
 
@@ -53,26 +51,20 @@ function styleCode(glyph, red, green, blue) {
 }
 
 const moonInk = [195, 245, 253];
-const hiddenMoonInk = [120, 207, 253];
-const moonCode = styleCode("o", ...moonInk);
-const moonRimInk = [229, 252, 255];
-const hiddenMoonRimInk = [156, 233, 255];
+const sunCode = styleCode("#", 255, 181, 105);
 const moonMarkerColors = { light: [227, 252, 255], shadow: [43, 57, 91] };
-const hiddenMarkerColors = { light: hiddenMoonInk, shadow: [38, 65, 106] };
 
-function moonMarkerCode([x, y, z], flatLight, hidden, outlined = false) {
+function moonMarkerCode([x, y, z], flatLight) {
   const direction = Math.round(Math.atan2(-y, x) * 8 / Math.PI) & 15;
   const phase = Math.round((1 - z) * 7.5);
   const relief = Math.round(flatLight * 15);
   // Store the lighting in the cell code so rotation invalidates its glyph.
-  return moonMarkerStart + Number(outlined) * outlinedMoonFlag + Number(hidden) * hiddenMoonFlag
-    + relief * 256 + phase * 16 + direction;
+  return moonMarkerStart + relief * 256 + phase * 16 + direction;
 }
 
 function drawMoonMarker(context, code, x, y, bounds) {
   const marker = code - moonMarkerStart;
-  const hidden = (marker & hiddenMoonFlag) !== 0;
-  const { light, shadow } = hidden ? hiddenMarkerColors : moonMarkerColors;
+  const { light, shadow } = moonMarkerColors;
   const relief = (marker >> 8 & 15) / 15;
   const phase = (marker >> 4 & 15) / 15;
   const angle = (marker & 15) * Math.PI / 8;
@@ -83,20 +75,6 @@ function drawMoonMarker(context, code, x, y, bounds) {
   const dy = sine * reach;
   const centerX = x + bounds.x;
   const centerY = y + bounds.y;
-  if (marker & outlinedMoonFlag) {
-    // Keep the new stroke inside the original glyph's bounds and leave the
-    // phase gradient over it so the interior shadow keeps its original ink.
-    context.save();
-    context.beginPath();
-    context.rect(centerX - bounds.halfWidth, centerY - bounds.halfHeight,
-      bounds.halfWidth * 2, bounds.halfHeight * 2);
-    context.clip();
-    context.lineWidth = .9;
-    context.globalAlpha *= 1 - .22 * relief;
-    context.strokeStyle = hidden ? "#91dafe" : "#c0f8ff";
-    context.strokeText("o", x, y);
-    context.restore();
-  }
   // Preserve the fully lit and dark phases. Give each side of a partial
   // phase enough of the tiny glyph to survive antialiasing.
   const divider = phase === 0 || phase === 1 ? phase : .2 + .6 * phase;
@@ -269,7 +247,6 @@ export function createAsciiRenderer(canvas) {
   let rowEdges;
   let moonGlyphBounds;
   let marks;
-  let moonContours;
   let bodyGuides;
   let orbitGaps;
   let bodyTypes;
@@ -289,7 +266,6 @@ export function createAsciiRenderer(canvas) {
     sampleHeight = rows * sampleSize;
     const cellCount = columns * rows;
     marks = new Uint32Array(cellCount);
-    moonContours = new Uint32Array(cellCount);
     bodyGuides = new Uint32Array(cellCount);
     orbitGaps = new Uint8Array(cellCount);
     bodyTypes = new Uint8Array(cellCount);
@@ -321,76 +297,49 @@ export function createAsciiRenderer(canvas) {
     return { sampleWidth, sampleHeight, pixels: new Uint8Array(sampleWidth * sampleHeight * 4) };
   }
 
-  function putBody([x, y], radius, type, opacity, light, flatLight, depth) {
-    if (opacity < .30) return;
+  function putBody([x, y], radius, type, opacity, light, flatLight, depth, orbitFootprint) {
+    if (opacity < .30 && !orbitFootprint) return;
     const isMoon = type === satelliteType;
-    const gap = radius + cellWidth * (isMoon ? 1.05 : 1.75);
-    const gapSquared = gap * gap;
     const diskSquared = (radius + cellWidth * .4) ** 2;
     const ringsSquared = type === 6 ? (radius * saturnRingRadius) ** 2 : 0;
-    const reach = Math.max(gap, Math.sqrt(ringsSquared));
-    const left = Math.max(0, Math.floor((x - reach) / cellWidth));
-    const right = Math.min(columns - 1, Math.floor((x + reach) / cellWidth));
-    const top = Math.max(0, Math.floor((y - reach) / cellHeight));
-    const bottom = Math.min(rows - 1, Math.floor((y + reach) / cellHeight));
+    const diskReach = Math.sqrt(Math.max(diskSquared, ringsSquared));
+    const gapX = orbitFootprint ? orbitFootprint[0] + cellWidth * 1.55 : 0;
+    const gapY = orbitFootprint ? orbitFootprint[1] + cellHeight * 1.55 : 0;
+    const reachX = Math.max(gapX, diskReach);
+    const reachY = Math.max(gapY, diskReach);
+    const left = Math.max(0, Math.floor((x - reachX) / cellWidth));
+    const right = Math.min(columns - 1, Math.floor((x + reachX) / cellWidth));
+    const top = Math.max(0, Math.floor((y - reachY) / cellHeight));
+    const bottom = Math.min(rows - 1, Math.floor((y + reachY) / cellHeight));
     for (let row = top; row <= bottom; row++) {
       const dy = (row + .5) * cellHeight - y;
       for (let col = left; col <= right; col++) {
         const dx = (col + .5) * cellWidth - x;
         const distance = dx * dx + dy * dy;
         const index = row * columns + col;
-        if (distance <= gapSquared) orbitGaps[index] = 1;
-        if (distance <= diskSquared) {
+        if (orbitFootprint) {
+          const alongX = Math.abs(dx) / gapX;
+          const alongY = Math.abs(dy) / gapY;
+          // Keep tracks out of the ring silhouette even between its brighter arcs.
+          if (type === 6 ? Math.max(alongX, alongY) <= 1 : alongX ** 2 + alongY ** 2 <= 1) orbitGaps[index] = 1;
+        }
+        if (opacity >= .30 && distance <= diskSquared) {
           const surface = depth ? depth.center + depth.radius * Math.sqrt(Math.max(0, 1 - distance / diskSquared)) : Infinity;
           if (surface >= bodyDepths[index]) {
             bodyTypes[index] = type + 1;
             bodyDepths[index] = surface;
           }
-        }
-        else if (distance <= ringsSquared) saturnRings[index] = 1;
+        } else if (distance <= ringsSquared) saturnRings[index] = 1;
       }
     }
 
-    if ((depth && !isMoon) || radius > cellWidth * (isMoon ? 1.18 : .90) || opacity < .42) return;
+    if (radius > cellWidth * (isMoon ? 1.18 : .90) || opacity < .42) return;
     const col = Math.floor(x / cellWidth);
     const row = Math.floor(y / cellHeight);
     if (col >= 0 && col < columns && row >= 0 && row < rows) {
       const tint = tints[type];
-      marks[row * columns + col] = isMoon ? moonMarkerCode(light, flatLight, false)
-        : tint ? styleCode("#", ...tint.rgb) : moonCode;
-    }
-  }
-
-  function putMoonContour([x, y], radius, hidden, light, flatLight) {
-    if (radius <= cellWidth * 1.18) {
-      const col = Math.floor(x / cellWidth);
-      const row = Math.floor(y / cellHeight);
-      if (col >= 0 && col < columns && row >= 0 && row < rows) {
-        moonContours[row * columns + col] = moonMarkerCode(light, flatLight, hidden, true);
-      }
-      return;
-    }
-
-    // Trace the original silhouette on the same character grid as the globe.
-    const halfCell = Math.hypot(cellWidth, cellHeight) / 2;
-    const outer = radius + halfCell * .35;
-    const innerSquared = Math.max(0, radius - halfCell) ** 2;
-    const outerSquared = outer * outer;
-    const left = Math.max(0, Math.floor((x - outer) / cellWidth));
-    const right = Math.min(columns - 1, Math.floor((x + outer) / cellWidth));
-    const top = Math.max(0, Math.floor((y - outer) / cellHeight));
-    const bottom = Math.min(rows - 1, Math.floor((y + outer) / cellHeight));
-    const rim = hidden ? hiddenMoonRimInk : moonRimInk;
-    const code = styleCode(hidden ? ":" : "+", ...rim.map(channel => channel * (1 - .22 * flatLight)));
-    for (let row = top; row <= bottom; row++) {
-      const dy = (row + .5) * cellHeight - y;
-      for (let col = left; col <= right; col++) {
-        const dx = (col + .5) * cellWidth - x;
-        const distance = dx * dx + dy * dy;
-        if (distance >= innerSquared && distance <= outerSquared) {
-          moonContours[row * columns + col] = code;
-        }
-      }
+      marks[row * columns + col] = isMoon ? moonMarkerCode(light, flatLight)
+        : tint ? styleCode("#", ...tint.rgb) : sunCode;
     }
   }
 
@@ -465,13 +414,8 @@ export function createAsciiRenderer(canvas) {
         const coverage = alpha / maxAlpha;
         let code = 0;
 
-        // The contour stays legible over the depth-sorted planet pixels.
-        if (moonContours[cell]) {
-          code = moonContours[cell];
-        } else if (mark && coverage < (mark >= moonMarkerStart ? .53 : .40)) {
+        if (mark && coverage < (mark >= moonMarkerStart ? .53 : .40)) {
           code = mark;
-        } else if (bodyGuides[cell]) {
-          code = bodyGuides[cell];
         } else if (coverage >= .025) {
           const scale = 255 / alpha;
           let red, green, blue;
@@ -503,6 +447,8 @@ export function createAsciiRenderer(canvas) {
             code = shadedGlyph(surfaceGlyphs[Math.round(strength * (surfaceGlyphs.length - 1))],
               red, green, blue, brightness, coverage, type);
           }
+        } else if (bodyGuides[cell]) {
+          code = bodyGuides[cell];
         } else if (tracks && !orbitGaps[cell]) {
           const top = trackStart + col * 8;
           const bottom = top + stride;
@@ -531,7 +477,6 @@ export function createAsciiRenderer(canvas) {
     [previous, next] = [next, previous];
     lastGlyphCount = glyphCount;
     marks.fill(0);
-    moonContours.fill(0);
     bodyGuides.fill(0);
     orbitGaps.fill(0);
     bodyTypes.fill(0);
@@ -539,5 +484,5 @@ export function createAsciiRenderer(canvas) {
     saturnRings.fill(0);
   }
 
-  return { resize, putBody, putMoonContour, putBodyGuide, paint };
+  return { resize, putBody, putBodyGuide, paint };
 }

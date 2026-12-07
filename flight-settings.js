@@ -90,7 +90,7 @@ export function createFlightSettings(panel, close) {
   const shipFuel = panel.querySelector("#settings-ship-fuel");
   const preview = panel.querySelector("#settings-spaceplane");
   const spaceplane = createSpaceplane(preview);
-  const touchSettings = matchMedia("(pointer: coarse)");
+  const compactSettings = matchMedia("(pointer: coarse), (max-width: 760px)");
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const parkedShip = { launchThrust: 0, speed: 0, maxSpeed: 1, framing: 0 };
   const previewFraming = { modelScale: 1, glyphScale: .61, centerWeight: 0, fitHull: true };
@@ -309,7 +309,7 @@ export function createFlightSettings(panel, close) {
     // Reserve space for the entire rotating hull, independent of its current silhouette.
     const margin = Math.min(width, height) / 2 - 8;
     const fitScale = Math.min(margin / bounds.span, 165);
-    const scale = touchSettings.matches ? fitScale : Math.min(width * .23, height * .35, fitScale);
+    const scale = compactSettings.matches ? fitScale : Math.min(width * .23, height * .35, fitScale);
     const yawCosine = Math.cos(previewYaw);
     const yawSine = Math.sin(previewYaw);
     const pitchCosine = Math.cos(previewPitch);
@@ -336,8 +336,8 @@ export function createFlightSettings(panel, close) {
   }
 
   new ResizeObserver(requestPreview).observe(preview);
-  touchSettings.addEventListener("change", () => {
-    if (touchSettings.matches) stopListening();
+  compactSettings.addEventListener("change", () => {
+    if (compactSettings.matches) stopListening();
     requestPreview();
   });
   reducedMotion.addEventListener("change", () => {

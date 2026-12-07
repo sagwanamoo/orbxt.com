@@ -559,15 +559,23 @@ body { margin: 0; }
 
 @media (max-width: 1160px) { .settings-content { grid-template-columns: minmax(0, 1fr); } }
 
-@media (max-width: 1024px) and (pointer: coarse) and (orientation: portrait),
-       (max-width: 760px) and (pointer: fine),
-       (max-width: 760px) and (pointer: none) {
-  .settings-open { --settings-chart-height: clamp(145px, min(39dvh, 72vw), 410px); }
-  .settings-open #viewport { inset: 0 0 auto; height: var(--settings-chart-height); }
-  .settings-open #ascii {
-    mask-image: linear-gradient(#000 var(--settings-chart-height),
-      rgb(0 0 0 / .48) calc(var(--settings-chart-height) + 9dvh), transparent calc(var(--settings-chart-height) + 28dvh));
+@media (pointer: coarse), (max-width: 760px) {
+  .settings-open {
+    --settings-available-height: calc(100dvh - var(--footer-clearance));
+    --settings-chart-height: calc(var(--settings-available-height) / 2);
+    --settings-speed-height: max(44px, calc(var(--settings-available-height) / 10));
   }
+
+  .settings-open #viewport {
+    inset: 0 0 auto;
+    height: var(--settings-chart-height);
+  }
+  .settings-open #ascii {
+    mask-image: linear-gradient(#000 calc(var(--settings-chart-height) * .9),
+      rgb(0 0 0 / .48) calc(var(--settings-chart-height) + 6dvh),
+      transparent calc(var(--settings-chart-height) + 18dvh));
+  }
+
   .settings-open #body-picker:focus-within {
     top: calc(var(--settings-chart-height) - 10px);
     bottom: auto;
@@ -580,29 +588,31 @@ body { margin: 0; }
     width: auto;
   }
 
-  #flight-settings:not([hidden]) { display: block; }
-  .settings-hero { height: max(218px, calc(28dvh + 40px)); }
-  #settings-close { position: absolute; top: 10px; }
-  .settings-preview { inset-block-start: 54px; }
-  .settings-layout { padding-block: 14px max(14px, env(safe-area-inset-bottom)); }
-}
+  #flight-settings:not([hidden]) {
+    grid-template-rows: minmax(44px, 1fr) var(--settings-speed-height);
+  }
 
-@media (pointer: coarse) {
+  .settings-hero { --ship-picker-height: 44px; }
+  .settings-preview { touch-action: none; }
+
+  .settings-layout {
+    justify-content: center;
+    padding-block: 0;
+    padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
+  }
+
+  .settings-content { padding: 0; }
+  .settings-speed {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 10px;
+  }
+  .settings-speed-heading { display: grid; gap: 3px; padding: 0; margin: 0; }
+
   .settings-button,
   .settings-control-track { min-height: 44px; }
   .settings-speed-controls button { width: 44px; }
 
-  #flight-settings:not([hidden]) {
-    display: grid;
-    grid-template-rows: minmax(138px, 1fr) auto;
-  }
-
-  .settings-hero { height: auto; }
-  #settings-close { position: fixed; top: max(13px, env(safe-area-inset-top)); }
-  .settings-preview { inset-block-start: 0; }
-
-  .settings-layout { padding-block: 6px 10px; }
-
-  .settings-content { grid-template-columns: minmax(0, 1fr); }
   .settings-bindings { display: none; }
 }

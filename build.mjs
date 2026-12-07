@@ -28,19 +28,19 @@ for (const [index, file] of surfaceFiles.entries()) {
 }
 
 const page = html.replace('<link rel="stylesheet" href="./styles.css">', () => `<style>\n${styles}</style>`);
-const faviconPath = "./assets/favicon.png";
+const faviconHref = "./assets/favicon.png?v=venturestar";
 const fontPath = "./assets/fonts/PretendardStdVariable.woff2";
 const [favicon, font, fontLicense] = await Promise.all([
-  readFile(new URL(faviconPath, root)), readFile(new URL(fontPath, root)), load("assets/fonts/Pretendard-OFL.txt"),
+  readFile(new URL(faviconHref, root)), readFile(new URL(fontPath, root)), load("assets/fonts/Pretendard-OFL.txt"),
 ]);
-const offlinePage = page.replace(`href="${faviconPath}"`, `href="data:image/png;base64,${favicon.toString("base64")}"`)
+const offlinePage = page.replace(`href="${faviconHref}"`, `href="data:image/png;base64,${favicon.toString("base64")}"`)
   .replace(`<style>\n`, () => `<style>\n/*\n${fontLicense}\n*/\n`)
   .replace(`url("${fontPath}")`, `url("data:font/woff2;base64,${font.toString("base64")}")`);
 
-async function buildPage(folder, template, code, beforeModule = "") {
+async function buildPage(folder, template, code) {
   const destination = new URL(folder, root);
   const output = template.replace('<script type="module" src="./app.js"></script>',
-    () => `${beforeModule}<script type="module">\n${code}</script>`);
+    () => `<script type="module">\n${code}</script>`);
   await mkdir(destination, { recursive: true });
   await Promise.all([
     writeFile(new URL("index.html", destination), output),
@@ -53,9 +53,6 @@ const birdSource = "assets/aircraft/bird-of-prey-source.zip";
 await mkdir(new URL("./offline/assets/aircraft/", root), { recursive: true });
 await cp(new URL(birdSource, root), new URL(`offline/${birdSource}`, root));
 if (!offlineOnly) {
-  // Local file origins can block WebGL texture uploads. The offline preview
-  // embeds its maps, while the hosted page requests them only as needed.
-  const preview = '<script>if (location.protocol === "file:") location.replace("../offline/index.html");</script>\n';
-  await buildPage("dist/", page, script, preview);
+  await buildPage("dist/", page, script);
   await cp(new URL("assets/", root), new URL("dist/assets/", root), { recursive: true });
 }

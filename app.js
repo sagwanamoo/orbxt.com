@@ -28,6 +28,7 @@ const camera = { ...defaultCamera };
 const curve = (from, to, amount) => from + (to - from) * amount;
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const minViewScale = .42;
+const earthTextureWaitMs = 1500;
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const settingsButton = document.getElementById("settings-open");
 const flightSettings = createFlightSettings(document.getElementById("flight-settings"), () => closeSettings());
@@ -51,8 +52,18 @@ async function startEarthFlyby() {
   flight.launch(scene.earthAt(day));
   const preparation = {};
   openingPreparation = preparation;
-  const earthReady = scene.prepareEarth();
-  if (earthReady) await earthReady;
+  const earthReady = reducedMotion.matches ? undefined : scene.prepareEarth();
+  if (earthReady) {
+    let timeout;
+    // Keep the flyby playable while a slow texture is still loading.
+    try {
+      await Promise.race([earthReady, new Promise((resolve) => {
+        timeout = setTimeout(resolve, earthTextureWaitMs);
+      })]);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
   if (openingPreparation !== preparation) return;
   openingPreparation = undefined;
   if (!flight.active) return;
