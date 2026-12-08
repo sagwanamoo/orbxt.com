@@ -20,6 +20,11 @@
   <title>ORBXT — 3D ASCII Solar System Simulator</title>
   <link rel="icon" type="image/png" sizes="192x192" href="./assets/favicon.png?v=venturestar-ascii">
   <link rel="stylesheet" href="./styles.css">
+  <noscript>
+    <style>
+      #viewport, #settings-open, #body-picker, .credits-link, .site-footer { display: none; }
+    </style>
+  </noscript>
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -178,7 +183,7 @@
   </a>
   <footer class="site-footer">2026 orbxt.com by <a href="https://github.com/sagwanamoo" target="_blank" rel="noopener">sagwanamoo</a></footer>
   <noscript>
-    <div class="simulator-fallback">
+    <div class="simulator-fallback" role="main" aria-label="ORBXT simulator information">
       <p>Fly an ASCII spacecraft through the solar system, or explore the planets and their moons on an interactive orbital map.</p>
       <p>Enable JavaScript to start ORBXT. <a href="./credits.html">Read about the simulation and its sources</a>.</p>
     </div>

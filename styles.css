@@ -606,11 +606,17 @@ body { margin: 0; }
   }
 
   #flight-settings:not([hidden]) {
-    grid-template-rows: minmax(44px, 1fr) var(--settings-speed-height);
+    grid-template-rows: minmax(min-content, 1fr) var(--settings-speed-height);
   }
 
-  .settings-hero { --ship-picker-height: 44px; }
-  .settings-preview { touch-action: none; }
+  .settings-hero {
+    --ship-picker-height: 44px;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .settings-preview { position: relative; inset: auto; touch-action: none; }
+  #settings-spaceplane { position: absolute; inset: 0; }
+  .settings-ship-picker { position: static; min-height: var(--ship-picker-height); height: auto; }
 
   .settings-layout {
     justify-content: center;

@@ -277,9 +277,10 @@ function showOverview(resetView = false) {
   animateView(-1, -1, 1, { heading });
 }
 
-function selectBody(planet, moon = -1) {
+function selectBody(planet, moon = -1, { recenter = false } = {}) {
   setHover();
-  if (camera.target === planet && camera.moon === moon) return;
+  const recentering = recenter && (framingInput || camera.panX || camera.panY);
+  if (camera.target === planet && camera.moon === moon && !recentering) return;
   const keepZoom = camera.target >= 0;
   animateView(planet, moon, scene.focusZoom(planet, moon, camera, keepZoom), { keepZoom });
 }
@@ -288,7 +289,7 @@ bodyPicker.addEventListener("submit", (event) => {
   event.preventDefault();
   const [planet, moon] = bodySelect.value.split(":").map(Number);
   if (planet < 0) showOverview();
-  else selectBody(planet, moon);
+  else selectBody(planet, moon, { recenter: true });
   viewport.focus({ preventScroll: true });
 });
 
