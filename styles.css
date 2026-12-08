@@ -19,6 +19,23 @@
 
 body { margin: 0; }
 
+.simulator-fallback {
+  position: fixed;
+  z-index: 2;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  padding: 24px;
+  background: #000;
+  color: var(--settings-ink);
+  font: 1rem/1.6 system-ui, sans-serif;
+  text-align: center;
+}
+
+.simulator-fallback p { max-width: 36rem; }
+.simulator-fallback a { color: #a9c7f8; }
+
 #stars {
   position: fixed;
   inset: 0;

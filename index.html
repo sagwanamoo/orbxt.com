@@ -3,26 +3,56 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="A live 3D ASCII view of the Sun and the orbits of the eight planets and their major moons.">
+  <meta name="description" content="Pilot a spacecraft through a 3D ASCII solar system. Fly past Earth, explore the planets and their moons, or inspect their orbits on an interactive map.">
   <meta name="theme-color" content="#000000">
+  <link rel="canonical" href="https://orbxt.com/">
   <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ORBXT">
   <meta property="og:url" content="https://orbxt.com/">
-  <meta property="og:title" content="ORBXT">
-  <meta property="og:description" content="A live 3D ASCII view of the Sun and the orbits of the eight planets and their major moons.">
-  <meta property="og:image" content="https://orbxt.com/assets/orbxt-preview.png">
+  <meta property="og:title" content="ORBXT — 3D ASCII Solar System Simulator">
+  <meta property="og:description" content="Pilot a spacecraft through a 3D ASCII solar system. Fly past Earth, explore the planets and their moons, or inspect their orbits on an interactive map.">
+  <meta property="og:image" content="https://orbxt.com/assets/orbxt-preview.png?v=venturestar-wide-orbits">
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="The Sun, eight planetary orbits, and the ORBXT logo drawn in ASCII against a starfield">
+  <meta property="og:image:alt" content="ASCII VentureStar flying away from the Sun and all eight planets, with blue exhaust trailing behind">
   <meta name="twitter:card" content="summary_large_image">
-  <title>ORBXT</title>
-  <link rel="icon" type="image/png" sizes="48x48" href="./assets/favicon.png?v=venturestar">
+  <title>ORBXT — 3D ASCII Solar System Simulator</title>
+  <link rel="icon" type="image/png" sizes="192x192" href="./assets/favicon.png?v=venturestar-ascii">
   <link rel="stylesheet" href="./styles.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": "https://orbxt.com/#website",
+        "url": "https://orbxt.com/",
+        "name": "ORBXT",
+        "inLanguage": "en"
+      },
+      {
+        "@type": "WebApplication",
+        "@id": "https://orbxt.com/#simulator",
+        "url": "https://orbxt.com/",
+        "name": "ORBXT",
+        "description": "A 3D ASCII solar system flight simulator with an interactive map of planets and moons.",
+        "applicationCategory": "GameApplication",
+        "browserRequirements": "Requires JavaScript and HTML Canvas support.",
+        "isAccessibleForFree": true,
+        "inLanguage": "en",
+        "isPartOf": { "@id": "https://orbxt.com/#website" }
+      }
+    ]
+  }
+  </script>
   <script type="module" src="./app.js"></script>
 </head>
 <body>
   <canvas id="stars" aria-hidden="true"></canvas>
-  <main id="viewport" tabindex="0" aria-label="ASCII solar system simulator" aria-describedby="flight-help">
+  <main id="viewport" tabindex="0" aria-labelledby="simulator-title" aria-describedby="flight-help">
+    <h1 id="simulator-title" class="screen-reader-only">ORBXT — 3D ASCII Solar System Simulator</h1>
+    <p class="screen-reader-only">Explore the Sun, the eight planets, and their major moons with a spacecraft or an interactive orbital map.</p>
     <canvas id="ascii" aria-hidden="true"></canvas>
     <canvas id="spaceplane" aria-hidden="true" hidden></canvas>
     <div id="flight-controls" role="group" aria-label="Touch flight controls" hidden>
@@ -142,7 +172,16 @@
     The default keys are W or Up for forward, S or Down for reverse, A or Left to turn left, and D or Right to turn right. Combine forward or reverse with a turn key to move diagonally.
     On mobile, move the joystick in the direction you want to fly, drag to change the view, and pinch with two fingers to zoom. You can fly through celestial bodies. Release the movement controls to stop. Press R to replay the Earth flyby.
   </p>
-  <a class="credits-link" href="./credits.html" aria-label="Image Credits and Licenses" title="Image Credits and Licenses"><span aria-hidden="true">ⓘ</span></a>
+  <a class="credits-link" href="./credits.html" title="Image Credits and Licenses">
+    <span aria-hidden="true">ⓘ</span>
+    <span class="screen-reader-only">Image Credits and Licenses</span>
+  </a>
   <footer class="site-footer">2026 orbxt.com by <a href="https://github.com/sagwanamoo" target="_blank" rel="noopener">sagwanamoo</a></footer>
+  <noscript>
+    <div class="simulator-fallback">
+      <p>Fly an ASCII spacecraft through the solar system, or explore the planets and their moons on an interactive orbital map.</p>
+      <p>Enable JavaScript to start ORBXT. <a href="./credits.html">Read about the simulation and its sources</a>.</p>
+    </div>
+  </noscript>
 </body>
 </html>

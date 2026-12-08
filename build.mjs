@@ -28,7 +28,7 @@ for (const [index, file] of surfaceFiles.entries()) {
 }
 
 const page = html.replace('<link rel="stylesheet" href="./styles.css">', () => `<style>\n${styles}</style>`);
-const faviconHref = "./assets/favicon.png?v=venturestar";
+const faviconHref = "./assets/favicon.png?v=venturestar-ascii";
 const fontPath = "./assets/fonts/PretendardStdVariable.woff2";
 const [favicon, font, fontLicense] = await Promise.all([
   readFile(new URL(faviconHref, root)), readFile(new URL(fontPath, root)), load("assets/fonts/Pretendard-OFL.txt"),
@@ -41,10 +41,11 @@ async function buildPage(folder, template, code) {
   const destination = new URL(folder, root);
   const output = template.replace('<script type="module" src="./app.js"></script>',
     () => `<script type="module">\n${code}</script>`);
+  const creditsPage = folder === "offline/" ? credits.replace('href="./"', 'href="./index.html"') : credits;
   await mkdir(destination, { recursive: true });
   await Promise.all([
     writeFile(new URL("index.html", destination), output),
-    writeFile(new URL("credits.html", destination), credits),
+    writeFile(new URL("credits.html", destination), creditsPage),
   ]);
 }
 
@@ -54,5 +55,9 @@ await mkdir(new URL("./offline/assets/aircraft/", root), { recursive: true });
 await cp(new URL(birdSource, root), new URL(`offline/${birdSource}`, root));
 if (!offlineOnly) {
   await buildPage("dist/", page, script);
-  await cp(new URL("assets/", root), new URL("dist/assets/", root), { recursive: true });
+  await Promise.all([
+    cp(new URL("assets/", root), new URL("dist/assets/", root), { recursive: true }),
+    cp(new URL("robots.txt", root), new URL("dist/robots.txt", root)),
+    cp(new URL("sitemap.xml", root), new URL("dist/sitemap.xml", root)),
+  ]);
 }
