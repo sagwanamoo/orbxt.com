@@ -58,9 +58,8 @@ if (!offlineOnly) {
   await buildPage("dist/", page, script);
   await Promise.all([
     cp(new URL("assets/", root), new URL("dist/assets/", root), { recursive: true }),
-    writeFile(new URL("dist/_redirects", root), "/credits.html /credit 301\n/credits /credit 301\n"),
-    writeFile(new URL("dist/credits.html", root),
-      '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/credit"><title>ORBXT</title><a href="/credit">Credits</a>'),
+    cp(new URL("_redirects", root), new URL("dist/_redirects", root)),
+    cp(new URL("credits.html", root), new URL("dist/credits.html", root)),
     cp(new URL("robots.txt", root), new URL("dist/robots.txt", root)),
     cp(new URL("sitemap.xml", root), new URL("dist/sitemap.xml", root)),
   ]);
