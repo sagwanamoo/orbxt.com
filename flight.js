@@ -1,12 +1,13 @@
 import { createSpaceplane } from "./spaceplane.js";
 import { createFlightControls } from "./flight-controls.js";
+import { voyagerNearFade, voyagerPosition } from "./voyager.js";
 
 const departureDuration = 5.8;
 const ignitionProgress = .055;
 const cameraFollowStart = .18;
 const cameraFollowReady = .87;
-const rearViewStart = .50;
-const rearViewReady = .97;
+const rearViewStart = .42;
+const rearViewReady = .94;
 const chaseTilt = 23 * Math.PI / 180;
 const hullTurnTime = .10;
 const maneuverCameraTurnTime = .24;
@@ -15,10 +16,10 @@ const maximumDiagonalLag = .8;
 const lookMinElevation = -75 * Math.PI / 180;
 const lookMaxElevation = 60 * Math.PI / 180;
 const departureElevation = .66;
+const departureAzimuth = 91 * Math.PI / 180;
 // Keep the flight lens fit independent of the takeoff composition.
 const departureFitPan = .12;
 const overviewRadius = 13.8;
-const flightLimit = 18;
 const pilotSpeed = 5.8;
 const throttleRampTime = .16;
 const maxTurnRate = 1.28;
@@ -28,7 +29,7 @@ const maxFlightViewScale = 9;
 const minimumTap = .065;
 const flightClamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const flightBlend = (amount) => amount * amount * (3 - 2 * amount);
-const departureBlend = (progress, start, end) => flightBlend(flightClamp((progress - start) / (end - start), 0, 1));
+const flightSmoothstep = (value, start, end) => flightBlend(flightClamp((value - start) / (end - start), 0, 1));
 const departureCameraBlend = (progress, start, end) => {
   const amount = flightClamp((progress - start) / (end - start), 0, 1);
   return amount ** 3 * (10 + amount * (-15 + 6 * amount));
@@ -63,7 +64,7 @@ function steerAxis(input, rate, dt) {
 
 const blendFlightVector = (from, to, amount) => from.map((part, axis) => part + (to[axis] - part) * amount);
 
-export function createFlight(viewport, scene, invalidate, modeChanged, preferences, openSettings) {
+export function createFlight(viewport, scene, invalidate, modeChanged, preferences, openSettings, destruction) {
   const canvas = viewport.querySelector("#spaceplane");
   const spaceplane = createSpaceplane(canvas);
   const flight = { active: false, maxSpeed: 3.8 };
@@ -72,7 +73,27 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
   const controls = viewport.querySelector("#flight-controls");
   const mouseAvailable = matchMedia("(any-pointer: fine)");
   const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
-  const touchControls = createFlightControls(controls, updateTouch);
+  const fireKeys = new Set();
+  let touchFiring = false;
+  let pendingShot = false;
+  const fireHeld = () => touchFiring || fireKeys.size > 0;
+  const aiming = () => pendingShot || fireHeld();
+
+  function updateFire() {
+    if (fireHeld()) {
+      pendingShot = true;
+      // Stop camera easing at the direction visible when FIRE was pressed.
+      headingTarget = undefined;
+    } else {
+      destruction.fire(false);
+    }
+    invalidate();
+  }
+
+  const touchControls = createFlightControls(controls, updateTouch, (pressed) => {
+    touchFiring = pressed;
+    updateFire();
+  });
   let touchRight = 0;
   let touchForward = 0;
   let keyboardRight = 0;
@@ -107,12 +128,13 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
   let launchCameraPosition;
   let bank = 0;
   let dust = 0;
+  let lastHull;
 
   const hasTouchInput = () => Boolean(touchRight || touchForward);
   const mouseLocked = () => document.pointerLockElement === viewport;
 
   function keyboardAxes() {
-    const directions = new Set([...held].map((key) => preferences.movementKeys.get(key)));
+    const directions = new Set([...held].map((key) => preferences.actionKeys.get(key)));
     return [
       Number(directions.has("right")) - Number(directions.has("left")),
       Number(directions.has("forward")) - Number(directions.has("reverse")),
@@ -197,6 +219,10 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
   }
 
   function resetInput() {
+    pendingShot = false;
+    fireKeys.clear();
+    touchFiring = false;
+    destruction.stop();
     held.clear();
     keyboardRight = 0;
     keyboardForward = 0;
@@ -262,12 +288,16 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
     const start = shipAt(before);
     const tangent = shipAt(after).map((part, axis) => part - start[axis]);
     const travelPose = rearPose(flightUnit(tangent));
-    pilotView = departureBlend(progress, rearViewStart, rearViewReady);
-    const handoffPose = (pose) => ({
-      yaw: pose.yaw + shortAngle(chasePose.yaw - pose.yaw) * pilotView,
-      elevation: pose.elevation + (chasePose.elevation - pose.elevation) * pilotView,
-    });
-    course = hullPose = pilotView < 1 ? handoffPose(travelPose) : chasePose;
+    pilotView = flightSmoothstep(progress, rearViewStart, rearViewReady);
+    const handoffPose = (pose, referenceYaw = chasePose.yaw) => {
+      const yaw = referenceYaw + shortAngle(pose.yaw - referenceYaw);
+      return {
+        yaw: yaw + (chasePose.yaw - yaw) * pilotView,
+        elevation: pose.elevation + (chasePose.elevation - pose.elevation) * pilotView,
+      };
+    };
+    // Unwrap around the outbound bearing so the hull's half-turn stays on one side.
+    course = hullPose = pilotView < 1 ? handoffPose(travelPose, chasePose.yaw - Math.PI) : chasePose;
     overview = chasePose;
     if (launchCameraPosition && pilotView < 1) {
       // Track between the launch site and the ship, then turn toward the pilot's view.
@@ -280,13 +310,13 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
     }
     flight.departure = Math.min(1, travel / .91);
     follow = departureCameraBlend(progress, cameraFollowStart, cameraFollowReady);
-    flight.framing = departureBlend(progress, .17, 1);
+    flight.framing = flightSmoothstep(progress, .17, 1);
     const phaseRate = 1 - edgeRemaining ** 3 + 3 * edgeBlend * edgeRemaining ** 2;
     const travelRate = Math.PI * Math.sin(phase) * phaseRate / (2 * departureDuration * (1 - ignitionProgress));
     const pathSpeed = Math.hypot(...tangent) * travelRate / (after - before);
     flight.speed = progress === 1 ? 0 : 1.5 * pathSpeed / pilotSpeed;
-    const ignition = departureBlend(progress, 0, ignitionProgress + .06);
-    const throttleBack = departureBlend(progress, .18, .76);
+    const ignition = flightSmoothstep(progress, 0, ignitionProgress + .06);
+    const throttleBack = flightSmoothstep(progress, .18, .76);
     flight.launchThrust = ignition * (1 - throttleBack);
   }
 
@@ -300,7 +330,7 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
     viewScale = 1;
     targetViewScale = 1;
     const heading = Math.atan2(earth[0], earth[1]) + .26;
-    const departurePose = { yaw: heading + .48, elevation: departureElevation };
+    const departurePose = { yaw: heading + departureAzimuth, elevation: departureElevation };
     // The opening camera's up vector is the surface normal at the top of Earth's silhouette.
     const launchNormal = [
       -Math.sin(departurePose.yaw) * Math.sin(departurePose.elevation),
@@ -352,16 +382,23 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
     flight.active = true;
     canvas.hidden = false;
     touchControls.show(!intro);
-    spaceplane.resize();
+    resize();
     modeChanged(true);
     invalidate();
   }
 
   window.addEventListener("keydown", (event) => {
     if (!flight.active || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey
-      || !preferences.movementKeys.has(event.code)
+      || !preferences.actionKeys.has(event.code)
       || (event.code === "Space" && document.activeElement !== viewport && document.activeElement !== document.body)) return;
     event.preventDefault();
+    if (preferences.actionKeys.get(event.code) === "fire") {
+      if (!intro && !event.repeat) {
+        fireKeys.add(event.code);
+        updateFire();
+      }
+      return;
+    }
     if (!intro && !held.has(event.code)) {
       const now = performance.now();
       advance(now);
@@ -372,6 +409,10 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
   });
 
   window.addEventListener("keyup", (event) => {
+    if (fireKeys.delete(event.code)) {
+      updateFire();
+      return;
+    }
     if (!held.has(event.code)) return;
     const now = performance.now();
     advance(now);
@@ -399,6 +440,7 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
     mousePitch = 0;
     const ready = flight.active && !intro && !document.hidden && keyboardMoving;
     const locked = mouseLocked();
+
     // Browsers can consume Escape themselves and report only the lock change.
     const escaped = hadMouseLock && !locked && !requestedMouseUnlock && ready && document.hasFocus();
     hadMouseLock = locked;
@@ -527,8 +569,18 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
       viewScale = Math.abs(difference) < targetViewScale * .00045 ? targetViewScale
         : viewScale + difference * (1 - Math.exp(-dt / .062));
     }
-    movePilot(dt);
-    if (hullPose !== course) {
+    if (dt) movePilot(dt);
+    if (aiming()) {
+      course = overview;
+      const yaw = shortAngle(course.yaw - hullPose.yaw);
+      const pitch = course.elevation - hullPose.elevation;
+      const angle = Math.hypot(yaw, pitch);
+      const step = dt * Math.PI * 3;
+      hullPose = reduceMotion.matches || angle <= step ? course : {
+        yaw: hullPose.yaw + yaw * step / angle,
+        elevation: hullPose.elevation + pitch * step / angle,
+      };
+    } else if (hullPose !== course) {
       // Ease the hull toward the target heading without delaying translation.
       const yaw = course.yaw - shortAngle(course.yaw - hullPose.yaw);
       hullPose = reduceMotion.matches ? course : turnToward({ yaw, elevation: hullPose.elevation }, course, dt, hullTurnTime);
@@ -539,7 +591,6 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
   }
 
   function movePilot(dt) {
-    if (!dt) return;
     const touchMoving = hasTouchInput();
     const steering = !touchMoving && !keyboardForward && !drag ? keyboardRight : 0;
     const keyboardLateral = keyboardForward ? keyboardRight : 0;
@@ -564,7 +615,7 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
     if (independentLook && !mouseLooking) beginMouseLook();
     if (!independentLook && mouseLooking) {
       mouseLooking = false;
-      if (!moving && !backingStraight) returnToChaseView();
+      if (!aiming() && !moving && !backingStraight) returnToChaseView();
     }
     const mouseTurn = !drag && Boolean(mouseYaw || mousePitch);
     if (mouseTurn) {
@@ -598,7 +649,7 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
         keyboardTurnRate = turn.rate;
         overview = { ...overview, yaw: overview.yaw + turn.angle };
         course = overview;
-      } else if (movementAim && !backingStraight && !drag && !freeLook && !headingTarget) {
+      } else if (!aiming() && movementAim && !backingStraight && !drag && !freeLook && !headingTarget) {
         returnToChaseView();
       }
       movementAim = undefined;
@@ -628,7 +679,7 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
       // Lead a backward maneuver with the tail while keeping the nose in the forward hemisphere.
       course = rearPose(reversing ? direction.map((part) => -part) : direction);
     }
-    if (!axialInput && !manualLook && !independentLook) {
+    if (!aiming() && !axialInput && !manualLook && !independentLook) {
       const target = chaseTarget();
       // Leave some lateral motion visible while both axes are held.
       const diagonal = 2 * Math.abs(rightInput * forwardInput) / inputLength ** 2;
@@ -646,17 +697,9 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
     const averageThrottle = (rampTime * (throttle + nextThrottle) / 2 + dt - rampTime) / dt;
     throttle = nextThrottle;
     const speed = pilotSpeed * (preferences.speed / 100) * (.15 + .85 * averageThrottle) * Math.min(1, inputLength);
-    const radial = flightDot(flight.position, direction);
-    const clearance = flightLimit ** 2 - flightDot(flight.position, flight.position);
-    const toBoundary = Math.max(0, Math.sqrt(Math.max(0, radial ** 2 + clearance)) - radial);
-    const distance = Math.min(speed * dt, toBoundary);
-    if (distance <= 1e-7) {
-      throttle = 0;
-      flight.speed = 0;
-      return;
-    }
+    const distance = speed * dt;
     flight.position = flight.position.map((part, axis) => part + direction[axis] * distance);
-    flight.speed = 1.5 * distance / (dt * pilotSpeed);
+    flight.speed = 1.5 * speed / pilotSpeed;
   }
 
   function camera() {
@@ -667,11 +710,17 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
       flightPosition: flight.position, lensPlan, launchCameraPosition, follow,
       zoom: 1, viewScale, panX: 0, panY: 0,
       focus: [{ planet: -1, moon: -1, weight: 1 }],
-      departure: flight.departure, flightDust: dust, pilotView,
+      departure: flight.departure, flightDust: dust,
     };
   }
 
-  function draw() {
+  function resize() {
+    lastHull = undefined;
+    canvas.style.transform = "";
+    if (flight.active) spaceplane.resize();
+  }
+
+  function drawHull() {
     const view = scene.flightView();
     const modelScale = .065 + .935 * follow ** 1.6;
     const shortSide = Math.min(viewport.clientWidth, viewport.clientHeight);
@@ -687,17 +736,62 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
       const up = flightCross(right, forward);
       const size = modelPixels * viewScale / view.scale;
       const origin = view.origin;
+      let foregroundOffset = viewport.clientHeight * .18 * pilotView;
+      if (!intro) {
+        const toProbe = voyagerPosition.map((part, axis) => part - origin[axis]);
+        const distance = Math.max(.001, Math.hypot(...toProbe));
+        const alignment = flightDot(forwardAt(overview), toProbe) / distance;
+        // Make room for the antenna in the chase view as the ship comes alongside it.
+        const framing = flightSmoothstep(distance, 7.5, 3.5) * flightSmoothstep(alignment, .74, .98);
+        foregroundOffset += framing * voyagerNearFade(distance)
+          * Math.min(viewport.clientHeight * .32, view.focal * .78 / distance + modelPixels);
+
+        // Move the existing canvas when only the framing changes. At high
+        // zoom, project the offset into the hull to avoid clipping its top.
+        const translate = modelPixels * viewScale * 6 < viewport.clientHeight;
+        const shift = translate ? Math.round(foregroundOffset) : 0;
+        flight.canvasShift = shift;
+        const transform = shift ? `translateY(${shift}px)` : "";
+        if (canvas.style.transform !== transform) canvas.style.transform = transform;
+        if (translate) foregroundOffset = 0;
+
+        // Once the chase camera is attached, translation and a shared yaw
+        // cancel out. Keep the hull canvas until its appearance changes.
+        const pose = [preferences.spaceplane, viewScale, hullPose.yaw - overview.yaw,
+          hullPose.elevation, overview.elevation, bank, foregroundOffset, flight.speed, flight.reversing];
+        if (lastHull && pose.every((value, index) => value === lastHull[index])) return;
+        lastHull = pose;
+      }
       project = ([x, y, z]) => {
         const [screenX, screenY, depth] = view.project(origin.map((part, axis) =>
           part + size * (x * right[axis] + y * up[axis] + z * forward[axis])));
-        return [screenX, screenY, -depth];
+        return [screenX, screenY + foregroundOffset, -depth];
       };
     }
+    if (intro || !project) lastHull = undefined;
     spaceplane.draw(flight, project, {
       model: preferences.spaceplane, modelScale, glyphScale, viewScale,
       centerWeight: pilotView,
     });
-    return Boolean(intro || headingTarget || mouseYaw || mousePitch)
+  }
+
+  function draw() {
+    drawHull();
+    const view = scene.flightView();
+    if (!intro && view && flight.pulseOrigin) {
+      destruction.setForward(flight.pulseOrigin, flight.canvasShift,
+        forwardAt(hullPose), view.projectDirection);
+      if (aiming()) {
+        if (hullPose === overview) {
+          destruction.fire(true);
+          pendingShot = false;
+          if (!fireHeld()) destruction.fire(false);
+        } else {
+          destruction.fire(false);
+        }
+      }
+    }
+    return Boolean(intro || pendingShot || headingTarget || mouseYaw || mousePitch)
       || viewScale !== targetViewScale || hullPose !== course || keyboardMoving || hasTouchInput()
       || Boolean(keyboardRight || keyboardTurnRate)
       || Boolean((!drag && !freeLook && bank) || flight.speed || dust);
@@ -705,7 +799,7 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
 
   return {
     get active() { return flight.active; },
-    resize() { if (flight.active) spaceplane.resize(); },
+    resize,
     launch, pause, resume, zoomBy, advance, camera, draw,
   };
 }

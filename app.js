@@ -1,5 +1,6 @@
 import { bodies, dayMs } from "./astronomy.js";
 import { satellites } from "./satellites.js";
+import { createDestruction } from "./destruction.js";
 import { createScene } from "./scene.js";
 import { createFlight } from "./flight.js";
 import { createFlightSettings } from "./flight-settings.js";
@@ -19,7 +20,9 @@ for (const [planet, { name }] of bodies.entries()) {
   }
   bodySelect.append(group);
 }
-const scene = createScene(viewport, starsCanvas, invalidate);
+const flightSettings = createFlightSettings(document.getElementById("flight-settings"), () => closeSettings());
+const destruction = createDestruction(document.getElementById("pulses"), flightSettings.preferences);
+const scene = createScene(viewport, starsCanvas, invalidate, destruction);
 const defaultCamera = {
   yaw: .6, elevation: .76, zoom: 1, viewScale: 1, panX: 0, panY: 0,
   target: -1, moon: -1, focus: [{ planet: -1, moon: -1, weight: 1 }],
@@ -31,14 +34,13 @@ const minViewScale = .42;
 const earthTextureWaitMs = 1500;
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const settingsButton = document.getElementById("settings-open");
-const flightSettings = createFlightSettings(document.getElementById("flight-settings"), () => closeSettings());
 const flight = createFlight(viewport, scene, invalidate, (active) => {
   bodyPicker.hidden = active;
   viewport.classList.toggle("in-flight", active);
   viewport.setAttribute("aria-describedby", active ? "flight-help" : "keyboard-help");
   clearChartPointers();
   setHover();
-}, flightSettings.preferences, openSettings);
+}, flightSettings.preferences, openSettings, destruction);
 let pendingFrame = 0;
 let resumeFlight = false;
 let openingPreparation;
@@ -49,6 +51,7 @@ let framingInput;
 
 async function startEarthFlyby() {
   const day = Date.now() / dayMs;
+  destruction.damage.clear();
   flight.launch(scene.earthAt(day));
   const preparation = {};
   openingPreparation = preparation;
@@ -132,6 +135,11 @@ function closeSettings(continueFlight = true) {
   resumeFlight = false;
   viewport.focus({ preventScroll: true });
   invalidate();
+}
+
+function restartFlight() {
+  if (flightSettings.open) closeSettings(false);
+  startEarthFlyby();
 }
 
 settingsButton.addEventListener("click", openSettings);
@@ -424,8 +432,7 @@ window.addEventListener("keydown", (event) => {
   } else if (event.code === "KeyR" && event.target !== bodySelect
     && (!flightSettings.open || event.target === viewport)) {
     event.preventDefault();
-    if (flightSettings.open) closeSettings(false);
-    startEarthFlyby();
+    restartFlight();
   }
 });
 

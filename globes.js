@@ -82,6 +82,8 @@ uniform float uOpacity;
 uniform float uFlatLight;
 uniform float uLaunchAir;
 uniform bool uInverted;
+uniform sampler2D uCutout;
+uniform vec2 uInvRaster;
 #ifdef SURFACE_DEPTH
 uniform vec2 uDepth;
 #endif
@@ -315,6 +317,10 @@ vec4 renderSaturn(vec2 p, vec3 surface, float coverage, out float surfaceDepth) 
 }
 
 void main() {
+  if (uInvRaster.x > 0.) {
+    vec2 uv = gl_FragCoord.xy * uInvRaster;
+    if (texture2D(uCutout, vec2(uv.x, 1. - uv.y)).a > .5) discard;
+  }
   vec2 p = vPosition;
   float r = length(p);
   if (uInverted) {
@@ -440,11 +446,22 @@ export function createGlobeRenderer(canvas, assetsReady) {
   gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   const uniforms = Object.fromEntries(
     ["ClipBounds", "SurfaceBounds", "Color", "Light", "RingNormal", "Axis", "SurfaceFrame", "SurfaceMap",
-      "SurfaceReady", "MoonTerrain", "Type", "Pixel", "Opacity", "FlatLight", "Depth", "LaunchAir", "Inverted"].map(
+      "SurfaceReady", "MoonTerrain", "Type", "Pixel", "Opacity", "FlatLight", "Depth", "LaunchAir", "Inverted", "Cutout", "InvRaster"].map(
       (name) => [name, gl.getUniformLocation(program, "u" + name)],
     ),
   );
 
+  // One byte per ASCII cell. Discard before depth and color writes so the
+  // original surface behind the bore survives without a second scene pass.
+  const cutoutTexture = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, cutoutTexture);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.ALPHA, 1, 1, 0, gl.ALPHA, gl.UNSIGNED_BYTE, null);
+  gl.uniform1i(uniforms.Cutout, 1);
   gl.activeTexture(gl.TEXTURE0);
   const placeholder = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, placeholder);
@@ -516,6 +533,7 @@ export function createGlobeRenderer(canvas, assetsReady) {
     isLost: () => gl.isContextLost(),
     dispose() {
       disposed = true;
+      gl.deleteTexture(cutoutTexture);
       if (surfaceFrame !== undefined) cancelAnimationFrame(surfaceFrame);
       pendingSurfaces.length = 0;
       for (const surface of surfaces.values()) surface.finish();
@@ -534,7 +552,7 @@ export function createGlobeRenderer(canvas, assetsReady) {
     setSurfaceFrame(axes) {
       gl.uniformMatrix3fv(uniforms.SurfaceFrame, false, axes.flat());
     },
-    draw(body, index, point, radius, dimensions, light, ringNormal, axis, opacity, flatLight, depth, inverted = false, launchAir = 0) {
+    draw(body, index, point, radius, dimensions, light, ringNormal, axis, opacity, flatLight, depth, inverted = false, launchAir = 0, cutout) {
       const [width, height, dpr] = dimensions;
       const [x, y] = point;
       // Clip the quad in screen space so the GPU receives bounded coordinates
@@ -552,6 +570,14 @@ export function createGlobeRenderer(canvas, assetsReady) {
         gl.bindTexture(gl.TEXTURE_2D, texture);
         boundTexture = texture;
       }
+      if (cutout) {
+        gl.activeTexture(gl.TEXTURE1);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.ALPHA, cutout.columns, cutout.rows, 0, gl.ALPHA, gl.UNSIGNED_BYTE, cutout.data);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+        gl.activeTexture(gl.TEXTURE0);
+      }
+      gl.uniform2f(uniforms.InvRaster, cutout ? 1 / canvas.width : 0, cutout ? 1 / canvas.height : 0);
       gl.uniform1i(uniforms.SurfaceReady, Number(Boolean(atlas)));
       gl.uniform4f(uniforms.ClipBounds, 2 * left / width - 1, 1 - 2 * bottom / height,
         2 * right / width - 1, 1 - 2 * top / height);

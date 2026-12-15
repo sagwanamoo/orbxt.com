@@ -75,12 +75,48 @@ body { margin: 0; }
 #flight-controls {
   display: none;
   position: absolute;
-  inset: auto auto var(--footer-clearance) max(16px, env(safe-area-inset-left));
+  inset: auto max(16px, env(safe-area-inset-right)) var(--footer-clearance) max(16px, env(safe-area-inset-left));
   pointer-events: none;
 }
 
 @media (any-pointer: coarse) {
   #flight-controls:not([hidden]) { display: block; }
+}
+
+#flight-aim {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  color: var(--pulse-color, #67cdff);
+  font: 13px/1 var(--ascii-font);
+  text-shadow: 0 0 3px #000;
+  pointer-events: none;
+}
+
+#flight-fire {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: clamp(68px, 19vmin, 84px);
+  aspect-ratio: 1;
+  background: #0004;
+  border: 0;
+  border-radius: 50%;
+  color: var(--pulse-color, #67cdff);
+  padding: 0;
+  white-space: pre;
+  font: 650 14px/12px var(--ascii-font);
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+#flight-fire:active {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  text-shadow: 0 0 6px currentColor;
 }
 
 #flight-stick {
@@ -134,11 +170,18 @@ body { margin: 0; }
   z-index: 1;
   position: fixed;
   inset: auto 52px max(14px, env(safe-area-inset-bottom)) 52px;
-  color: #a3a0b9;
+  color: #606060;
   font: .75rem/1.4 system-ui, sans-serif;
   text-align: center;
   text-shadow: 0 1px 4px #000;
   pointer-events: none;
+}
+
+.site-footer span { white-space: nowrap; }
+
+@media (max-width: 520px) {
+  .site-footer { inset-inline: 12px; font-size: clamp(10px, 3vw, 12px); }
+  .site-footer span { display: block; }
 }
 
 .site-footer a {
@@ -151,7 +194,7 @@ body { margin: 0; }
 }
 
 .site-footer a:is(:hover, :focus-visible) {
-  color: #eeeaf9;
+  color: #aaa;
 }
 
 .screen-reader-only,
@@ -209,6 +252,7 @@ body { margin: 0; }
 
 .settings-button,
 .flight-key-row button {
+  flex-wrap: nowrap;
   min-height: 36px;
   border: 0;
   padding: 5px 7px;
@@ -315,6 +359,7 @@ body { margin: 0; }
 
 #settings-close { position: fixed; }
 
+
 .settings-layout {
   display: flex;
   flex-direction: column;
@@ -396,6 +441,42 @@ body { margin: 0; }
 #settings-ship-fuel { color: var(--settings-muted); }
 #settings-ship-fuel > [aria-hidden="true"] { font-size: 3.9px; line-height: 2.9px; }
 
+.flight-options { display: grid; gap: 8px; min-width: 0; }
+.pulse-palette, #pulse-colors { display: flex; align-items: center; justify-content: space-between; }
+.pulse-palette { padding-inline: 7px; gap: 6px; }
+#pulse-colors { flex: 1; max-width: 210px; }
+#pulse-colors button {
+  background: none;
+  border: none;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  position: relative;
+  min-width: 0;
+  container-type: inline-size;
+  font-family: var(--ascii-font);
+  cursor: pointer;
+  flex: 1;
+  min-height: 40px;
+}
+#pulse-colors button span {
+  white-space: pre;
+  font: 650 clamp(4px, 16cqw, 7.6px)/.8 var(--ascii-font);
+  font-variant-ligatures: none;
+  opacity: .8;
+}
+#pulse-colors button:is(:hover, :focus-visible, [aria-pressed="true"]) span {
+  opacity: 1;
+  text-shadow: 0 0 5px currentColor;
+}
+#pulse-colors button[aria-pressed="true"]::before,
+#pulse-colors button[aria-pressed="true"]::after {
+  position: absolute;
+  font: 600 clamp(8px, 1vw, 11px)/1 var(--ascii-font);
+}
+#pulse-colors button[aria-pressed="true"]::before { content: "["; left: 0; }
+#pulse-colors button[aria-pressed="true"]::after { content: "]"; right: 0; }
+
 .settings-speed-heading {
   display: flex;
   align-items: center;
@@ -420,8 +501,8 @@ body { margin: 0; }
   text-shadow: none;
 }
 
-#flight-speed-value { flex-shrink: 0; }
-#flight-speed-value > span { font-size: 4.6px; line-height: 3.5px; }
+.settings-speed-heading output { flex-shrink: 0; }
+.settings-speed-heading output > span { font-size: 4.6px; line-height: 3.5px; }
 
 .settings-speed-controls {
   display: grid;
@@ -470,7 +551,7 @@ body { margin: 0; }
     var(--settings-ink) var(--speed-position), #505050 var(--speed-position));
 }
 
-#flight-speed-scale {
+.settings-track-visual > div {
   position: absolute;
   inset: 0 -.5px;
   display: flex;
@@ -478,7 +559,7 @@ body { margin: 0; }
   align-items: center;
 }
 
-#flight-speed-scale span {
+.settings-track-visual > div span {
   width: 1px;
   height: 4px;
   background: #666;
@@ -540,6 +621,7 @@ body { margin: 0; }
 }
 
 .flight-key-row button {
+  flex-wrap: nowrap;
   display: flex;
   justify-content: center;
   gap: 4px;
@@ -579,8 +661,8 @@ body { margin: 0; }
 @media (pointer: coarse), (max-width: 760px) {
   .settings-open {
     --settings-available-height: calc(100dvh - var(--footer-clearance));
-    --settings-chart-height: calc(var(--settings-available-height) / 2);
-    --settings-speed-height: max(44px, calc(var(--settings-available-height) / 10));
+    --settings-chart-height: clamp(100px, var(--settings-available-height) - 462px, var(--settings-available-height) / 3);
+
   }
 
   .settings-open #viewport {
@@ -606,12 +688,14 @@ body { margin: 0; }
   }
 
   #flight-settings:not([hidden]) {
-    grid-template-rows: minmax(min-content, 1fr) var(--settings-speed-height);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(190px, 1fr) max-content;
   }
 
   .settings-hero {
     --ship-picker-height: 44px;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
   }
   .settings-preview { position: relative; inset: auto; touch-action: none; }
@@ -624,7 +708,26 @@ body { margin: 0; }
     padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
   }
 
-  .settings-content { padding: 0; }
+  .settings-content { padding: 0; grid-template-columns: minmax(0, 1fr); }
+  .flight-options { grid-template-columns: minmax(0, 1fr); }
+  .pulse-palette {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0;
+    gap: 2px;
+  }
+  #pulse-colors {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    width: 100%;
+    max-width: none;
+  }
+  #pulse-colors button {
+    min-width: 0;
+    min-height: 44px;
+    appearance: none;
+    white-space: nowrap;
+  }
   .settings-speed {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);

@@ -111,13 +111,14 @@ function makeStars() {
     const opacity = spark ? .57 : .14 + .26 * light ** 2;
     const extra = index >= 2800;
     const wideOpacity = Math.min(.84, opacity * (extra ? 1.05 : 1.65));
-    stars.push({ direction: [x, y, z], ink: `rgba(${color},${opacity.toFixed(3)})`,
+    stars.push({ direction: [x, y, z],
+      ink: `rgba(${color},${opacity.toFixed(3)})`,
       wideInk: `rgba(${color},${wideOpacity.toFixed(3)})`, extra, glyph: spark ? "+" : light > .944 ? "*" : "." });
   }
   return stars;
 }
 
-export function createAsciiSky(canvas) {
+export function createAsciiSky(canvas, starlight) {
   const sky = canvas.getContext("2d");
   const stars = makeStars();
   let width = 0;
@@ -132,6 +133,7 @@ export function createAsciiSky(canvas) {
   let lastPanX;
   let lastPanY;
   let lastDustOrigin;
+  let lastSkyOrigin;
   let lastDust = 0;
 
   function resize(viewWidth, viewHeight, pixelRatio) {
@@ -150,12 +152,16 @@ export function createAsciiSky(canvas) {
     return true;
   }
 
-  function draw(view, { yaw, elevation, panX, panY, flightPosition, flightDust = 0 }, roll, reducedMotion, focal, perspective, wide) {
+  function draw(view, camera, roll, reducedMotion, focal, perspective, wide) {
+    const { yaw, elevation, panX, panY, flightPosition, flightDust = 0 } = camera;
     const dust = reducedMotion ? 0 : flightDust;
     const dustOrigin = dust > 0 ? flightPosition : undefined;
+    const centerX = width / 2 + panX;
+    const centerY = height / 2 + panY;
+    const skyOrigin = camera.launchCameraPosition ?? flightPosition;
     if (yaw === lastYaw && elevation === lastElevation && roll === lastRoll && focal === lastFocal
       && perspective === lastPerspective && wide === lastWide && panX === lastPanX && panY === lastPanY
-      && dustOrigin === lastDustOrigin && dust === lastDust) return;
+      && skyOrigin === lastSkyOrigin && dustOrigin === lastDustOrigin && dust === lastDust) return;
     lastYaw = yaw;
     lastElevation = elevation;
     lastRoll = roll;
@@ -165,6 +171,7 @@ export function createAsciiSky(canvas) {
     lastPanX = panX;
     lastPanY = panY;
     lastDustOrigin = dustOrigin;
+    lastSkyOrigin = skyOrigin;
     lastDust = dust;
     sky.clearRect(0, 0, width, height);
     for (const { direction, ink, wideInk, extra, glyph } of stars) {
@@ -172,14 +179,47 @@ export function createAsciiSky(canvas) {
       const [right, up, depth] = view(direction);
       const forward = flightProjectionDepth(right, up, -depth, perspective);
       if (forward <= 0) continue;
-      const x = width / 2 + panX + right * focal / forward;
-      const y = height / 2 + panY - up * focal / forward;
+      const x = centerX + right * focal / forward;
+      const y = centerY - up * focal / forward;
       if (x < -4 || x > width + 4 || y < -4 || y > height + 4) continue;
       sky.fillStyle = wide ? wideInk : ink;
       sky.shadowBlur = glyph === "+" ? 2 * dpr : 0;
       sky.fillText(glyph, x, y);
     }
+    if (skyOrigin && starlight) tintStarlight(view, skyOrigin, focal, centerX, centerY);
     if (dustOrigin) drawDust(view, dustOrigin, dust, focal, perspective);
+  }
+
+  function tintStarlight(view, origin, focal, centerX, centerY) {
+    const { position, gold, rim } = starlight;
+    const [right, up, depth] = view(position.map((part, axis) => part - origin[axis]));
+    const range = Math.hypot(right, up, depth);
+    const opacity = starlight.opacity(range);
+    if (!opacity || depth >= 0) return;
+    const scale = 2 * focal / (range - depth);
+    const x = centerX + right * scale;
+    const y = centerY - up * scale;
+    const radius = Math.min(focal * .34, Math.min(width, height) * .32);
+    if (x < -radius || x > width + radius || y < -radius || y > height + radius) return;
+
+    // Recolour only existing star pixels. Leave empty space transparent.
+    const tint = sky.createRadialGradient(x, y, 0, x, y, radius);
+    tint.addColorStop(0, rim);
+    tint.addColorStop(.35, gold);
+    tint.addColorStop(1, gold + "00");
+    sky.save();
+    sky.shadowBlur = 0;
+    sky.globalAlpha = opacity;
+    sky.globalCompositeOperation = "source-atop";
+    sky.fillStyle = tint;
+    sky.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+    // At long range the dish itself resolves to a single star.
+    sky.globalCompositeOperation = "source-over";
+    sky.shadowColor = gold;
+    sky.shadowBlur = 3 * dpr;
+    sky.fillStyle = gold;
+    sky.fillText("*", x, y);
+    sky.restore();
   }
 
   function drawDust(view, origin, strength, focal, perspective) {
@@ -203,7 +243,7 @@ export function createAsciiSky(canvas) {
           if (screenX < 0 || screenX > width || screenY < 0 || screenY > height) continue;
           const near = Math.min(1, (forward - .55) / 1.1);
           const far = Math.min(1, (10 - distance) / 3.5);
-          sky.globalAlpha = strength * near * far * .48;
+          sky.globalAlpha = Math.min(1, strength * near * far * .48);
           sky.fillText(distance < 3 ? "+" : distance < 6 ? ":" : ".", screenX, screenY);
         }
       }
@@ -233,7 +273,46 @@ function shadedGlyph(glyph, red, green, blue, brightness, coverage, type) {
     (brightnessLift + (blue - brightness) * source + (b - tint.light) * guide) * edge);
 }
 
-export function createAsciiRenderer(canvas) {
+// Outer radius, ASCII density, illustrative RGB. Boundaries are fractions
+// of body radius, not fractions of shot count. NASA Science planet facts,
+// lunar core estimates and Mars inner core: doi:10.1038/s41586-025-09361-9.
+// Giant-planet transitions and poorly constrained moons are schematic.
+const planetLayers = [
+  null,
+  [[.85,"M",255,187,103],[.98,"X",198,97,50],[1,"s",168,153,140]],
+  [[.53,"@",255,220,138],[.88,"M",250,121,44],[.994,"X",201,86,52],[1,"s",164,121,85]],
+  [[1221/6371,"@",255,250,218],[3480/6371,"W",255,185,54],
+    [5711/6371,"M",253,104,31],[.995,"X",201,69,39],[1,"s",161,137,110]],
+  [[.18,"@",255,235,178],[.5,"W",255,165,59],[.98,"X",201,77,37],[1,"s",173,95,61]],
+  [[.43,"M",253,202,152],[.81,"H",167,202,255],[.96,"h",238,179,135],[1,"s",229,211,180]],
+  [[.3,"M",236,178,101],[.62,"H",177,198,248],[.94,"h",247,207,137],[1,"s",235,221,175]],
+  [[.22,"M",213,149,100],[.81,"H",58,184,170],[1,"h",149,234,245]],
+  [[.2,"M",215,147,108],[.8,"H",65,146,209],[1,"h",108,155,251]],
+];
+const icyLayers = [[.65,"X",142,134,129],[1,"h",157,199,215]];
+const rubbleLayers = [[1,"X",152,132,114]];
+const moonLayers = {
+  Moon: [[240/1737,"@",255,227,154],[330/1737,"W",245,153,58],[.28,"H",206,89,47],[.97,"X",134,99,81],[1,"s",172,163,154]],
+  Phobos: rubbleLayers, Deimos: rubbleLayers,
+  Io: [[.48,"W",255,193,67],[.98,"M",234,96,27],[1,"s",193,139,54]],
+  Europa: [[.38,"M",227,153,81],[.92,"X",145,118,98],[.985,"h",45,143,213],[1,"S",184,235,255]],
+  Ganymede: [[.28,"M",224,156,89],[.68,"X",153,124,106],[.89,"h",52,136,204],[1,"S",181,221,241]],
+  Enceladus: [[.76,"X",152,132,111],[.92,"h",49,150,202],[1,"S",202,241,255]],
+};
+
+export function interiorGlyph(item, sample, col, row) {
+  const layers = item.moon >= 0 ? moonLayers[item.body.name] ?? icyLayers : planetLayers[item.planet];
+  let i = 0;
+  while (i < layers.length - 1 && sample.radius > layers[i][0]) i++;
+  const [, glyph, r, g, b] = layers[i];
+  const grain = bayer[(row & 3)*4 + (col & 3)] / 120;
+  // Keep hot layers luminous even when neither mouth admits direct sunlight.
+  const glow = glyph === "@" ? .84 : glyph === "W" ? .68 : glyph === "M" ? .42 : .16;
+  const light = (glow + (1 - glow)*(sample.shade ?? 1)) * (1 - grain);
+  return styleCode(glyph, r*light, g*light, b*light);
+}
+
+export function createAsciiRenderer(canvas, invalidate) {
   const output = canvas.getContext("2d");
   let columns = 0;
   let rows = 0;
@@ -251,6 +330,10 @@ export function createAsciiRenderer(canvas) {
   let orbitGaps;
   let bodyTypes;
   let bodyDepths;
+  let cutout;
+  let owners;
+  const sample = {};
+  let holes;
   let saturnRings;
   let previous;
   let next;
@@ -269,6 +352,9 @@ export function createAsciiRenderer(canvas) {
     bodyGuides = new Uint32Array(cellCount);
     orbitGaps = new Uint8Array(cellCount);
     bodyTypes = new Uint8Array(cellCount);
+    cutout = { columns, rows, cellWidth, cellHeight, data: new Uint8Array(cellCount) };
+    owners = new Array(cellCount);
+    holes = new Uint32Array(cellCount);
     bodyDepths = new Float32Array(cellCount).fill(-Infinity);
     saturnRings = new Uint8Array(cellCount);
     previous = new Uint32Array(cellCount);
@@ -297,9 +383,13 @@ export function createAsciiRenderer(canvas) {
     return { sampleWidth, sampleHeight, pixels: new Uint8Array(sampleWidth * sampleHeight * 4) };
   }
 
-  function putBody([x, y], radius, type, opacity, light, flatLight, depth, orbitFootprint) {
+  function putBody([x, y], radius, type, opacity, light, flatLight, depth, orbitFootprint, item, state) {
     if (opacity < .30 && !orbitFootprint) return;
     const isMoon = type === satelliteType;
+    // Keep single-character bodies visible at distant zoom levels.
+    const detailed = state && radius > cellWidth * 1.4;
+    let open = false;
+    if (detailed) cutout.data.fill(0);
     const diskSquared = (radius + cellWidth * .4) ** 2;
     const ringsSquared = type === 6 ? (radius * saturnRingRadius) ** 2 : 0;
     const diskReach = Math.sqrt(Math.max(diskSquared, ringsSquared));
@@ -324,20 +414,31 @@ export function createAsciiRenderer(canvas) {
           if (type === 6 ? Math.max(alongX, alongY) <= 1 : alongX ** 2 + alongY ** 2 <= 1) orbitGaps[index] = 1;
         }
         if (opacity >= .30 && distance <= diskSquared) {
+          const cut = detailed ? state.removed(dx / radius, dy / radius, sample, item.light) : 0;
+          // Preserve the depth, glyph and owner of the surface behind the opening.
+          if (cut === 1) {
+            cutout.data[index] = 255;
+            open = true;
+            continue;
+          }
           const surface = depth ? depth.center + depth.radius * Math.sqrt(Math.max(0, 1 - distance / diskSquared)) : Infinity;
           if (surface >= bodyDepths[index]) {
             bodyTypes[index] = type + 1;
             bodyDepths[index] = surface;
+            owners[index] = item.body;
+            holes[index] = cut ? interiorGlyph(item, sample, col, row) : 0;
           }
         } else if (distance <= ringsSquared) saturnRings[index] = 1;
       }
     }
 
-    if (radius > cellWidth * (isMoon ? 1.18 : .90) || opacity < .42) return;
+    if (radius > cellWidth * (isMoon ? 1.18 : .90) || opacity < .42) return open ? cutout : undefined;
     const col = Math.floor(x / cellWidth);
     const row = Math.floor(y / cellHeight);
     if (col >= 0 && col < columns && row >= 0 && row < rows) {
       const tint = tints[type];
+      owners[row * columns + col] = item.body;
+      holes[row * columns + col] = 0;
       marks[row * columns + col] = isMoon ? moonMarkerCode(light, flatLight)
         : tint ? styleCode("#", ...tint.rgb) : sunCode;
     }
@@ -467,6 +568,7 @@ export function createAsciiRenderer(canvas) {
           }
         }
 
+        if (holes[cell] && (mark || coverage >= .025)) code = holes[cell];
         next[cell] = code;
         if (code) glyphCount++;
         if (code !== previous[cell]) changed[dirtyCount++] = cell;
@@ -476,6 +578,7 @@ export function createAsciiRenderer(canvas) {
     repaint(dirtyCount, glyphCount);
     [previous, next] = [next, previous];
     lastGlyphCount = glyphCount;
+    holes.fill(0);
     marks.fill(0);
     bodyGuides.fill(0);
     orbitGaps.fill(0);
@@ -484,5 +587,56 @@ export function createAsciiRenderer(canvas) {
     saturnRings.fill(0);
   }
 
-  return { resize, putBody, putBodyGuide, paint };
+  // Use the last frame's depth winners and glyphs. A hit on a stationary
+  // body updates individual cells without a globe draw or pixel readback.
+  function eraseCells(item, state, quiet) {
+    const chips = [];
+    const { point: [x, y], radius } = item;
+    if (radius <= cellWidth * 1.4) return chips;
+    const left = Math.max(0, Math.floor((x - radius) / cellWidth) - 1);
+    const right = Math.min(columns - 1, Math.floor((x + radius) / cellWidth) + 1);
+    const top = Math.max(0, Math.floor((y - radius) / cellHeight) - 1);
+    const bottom = Math.min(rows - 1, Math.floor((y + radius) / cellHeight) + 1);
+    let count = 0;
+    const limit = 6;
+    let opened = false;
+    for (let row = top; row <= bottom; row++) {
+      for (let col = left; col <= right; col++) {
+        const cell = row * columns + col;
+        const code = previous[cell];
+        if (!code || owners[cell] !== item.body) continue;
+        const cx = (col + .5) * cellWidth, cy = (row + .5) * cellHeight;
+        const cut = state.removed((cx - x) / radius, (cy - y) / radius, sample, item.light);
+        if (!cut) continue;
+        const replacement = cut === 1 ? 0 : interiorGlyph(item, sample, col, row);
+        if (replacement === code) continue;
+        output.clearRect(columnEdges[col], rowEdges[row], columnEdges[col + 1] - columnEdges[col],
+          rowEdges[row + 1] - rowEdges[row]);
+        if (!replacement) opened = true;
+        previous[cell] = replacement;
+        if (replacement) {
+          output.fillStyle = shades[replacement % colorCount];
+          output.fillText(String.fromCharCode(Math.floor(replacement / colorCount)), cx, cy + .04 * cellHeight);
+        } else lastGlyphCount--;
+        if (quiet) continue;
+        const slot = count < limit ? count : Math.floor(Math.random() * (count + 1));
+        count++;
+        if (slot < limit) chips[slot] = {
+          x: cx, y: cy, color: shades[code % colorCount] ?? item.body.color,
+          glyph: code >= moonMarkerStart ? "o" : String.fromCharCode(Math.floor(code / colorCount)),
+        };
+      }
+    }
+    if (opened) invalidate();
+    return chips;
+  }
+
+  function clear() {
+    if (!lastGlyphCount) return;
+    output.clearRect(0, 0, width, height);
+    previous.fill(0);
+    lastGlyphCount = 0;
+  }
+
+  return { resize, putBody, putBodyGuide, paint, eraseCells, clear };
 }

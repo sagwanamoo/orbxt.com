@@ -1,6 +1,24 @@
-export function createFlightControls(container, onInput) {
+export function createFlightControls(container, onInput, onFire) {
   const stick = container.querySelector("#flight-stick");
+  const fire = container.querySelector("#flight-fire");
+  const aim = document.getElementById("flight-aim");
   let stickPointer;
+  let firePointer;
+
+  fire.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || firePointer !== undefined) return;
+    event.preventDefault();
+    firePointer = event.pointerId;
+    fire.setPointerCapture(firePointer);
+    onFire(true);
+  });
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    fire.addEventListener(type, (event) => {
+      if (event.pointerId !== firePointer) return;
+      firePointer = undefined;
+      onFire(false);
+    });
+  }
 
   function moveStick(event) {
     if (event.pointerId !== stickPointer) return;
@@ -44,8 +62,10 @@ export function createFlightControls(container, onInput) {
   }
 
   return {
-    show(visible) { container.hidden = !visible; },
+    show(visible) { aim.hidden = container.hidden = !visible; },
     reset() {
+      if (firePointer !== undefined && fire.hasPointerCapture(firePointer)) fire.releasePointerCapture(firePointer);
+      firePointer = undefined;
       const pointer = stickPointer;
       centerStick();
       if (pointer !== undefined && stick.hasPointerCapture(pointer)) stick.releasePointerCapture(pointer);

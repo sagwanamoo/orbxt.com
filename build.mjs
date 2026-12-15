@@ -5,9 +5,9 @@ const root = new URL("./", import.meta.url);
 const load = (path) => readFile(new URL(path, root), "utf8");
 const [html, credits, styles, ...modules] = await Promise.all(
   [
-    "index.html", "credits.html", "styles.css", "astronomy.js", "satellites.js", "globes.js", "ascii.js", "scene.js",
+    "index.html", "credit.html", "styles.css", "astronomy.js", "satellites.js", "globes.js", "ascii.js",
     "assets/aircraft/bird-of-prey-data.js", "assets/aircraft/dc-x-data.js", "aircraft-assets.js", "aircraft.js",
-    "spaceplane.js", "flight-controls.js", "flight.js", "flight-settings.js", "app.js",
+    "spaceplane.js", "voyager.js", "destruction.js", "scene.js", "flight-controls.js", "flight.js", "flight-settings.js", "app.js",
   ].map(load),
 );
 const offlineOnly = process.argv.includes("--offline");
@@ -33,7 +33,8 @@ const fontPath = "./assets/fonts/PretendardStdVariable.woff2";
 const [favicon, font, fontLicense] = await Promise.all([
   readFile(new URL(faviconHref, root)), readFile(new URL(fontPath, root)), load("assets/fonts/Pretendard-OFL.txt"),
 ]);
-const offlinePage = page.replace(`href="${faviconHref}"`, `href="data:image/png;base64,${favicon.toString("base64")}"`)
+const offlinePage = page.replaceAll('href="/credit"', 'href="./credits.html"')
+  .replace(`href="${faviconHref}"`, `href="data:image/png;base64,${favicon.toString("base64")}"`)
   .replace(`<style>\n`, () => `<style>\n/*\n${fontLicense}\n*/\n`)
   .replace(`url("${fontPath}")`, `url("data:font/woff2;base64,${font.toString("base64")}")`);
 
@@ -45,7 +46,7 @@ async function buildPage(folder, template, code) {
   await mkdir(destination, { recursive: true });
   await Promise.all([
     writeFile(new URL("index.html", destination), output),
-    writeFile(new URL("credits.html", destination), creditsPage),
+    writeFile(new URL(folder === "offline/" ? "credits.html" : "credit.html", destination), creditsPage),
   ]);
 }
 
@@ -57,6 +58,9 @@ if (!offlineOnly) {
   await buildPage("dist/", page, script);
   await Promise.all([
     cp(new URL("assets/", root), new URL("dist/assets/", root), { recursive: true }),
+    writeFile(new URL("dist/_redirects", root), "/credits.html /credit 301\n/credits /credit 301\n"),
+    writeFile(new URL("dist/credits.html", root),
+      '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/credit"><title>ORBXT</title><a href="/credit">Credits</a>'),
     cp(new URL("robots.txt", root), new URL("dist/robots.txt", root)),
     cp(new URL("sitemap.xml", root), new URL("dist/sitemap.xml", root)),
   ]);

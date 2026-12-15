@@ -5,6 +5,7 @@ const flightSettingDefaults = [
   ["reverse", "Reverse", "KeyS", "ArrowDown"],
   ["left", "Turn left", "KeyA", "ArrowLeft"],
   ["right", "Turn right", "KeyD", "ArrowRight"],
+  ["fire", "Fire", "Space", "KeyF"],
 ];
 const flightSettingsStorage = "orbxt-flight-settings";
 const previewTurnRate = 2 * Math.PI / 28;
@@ -69,19 +70,9 @@ function setSettingsArt(element, text, announce = false) {
 }
 
 export function createFlightSettings(panel, close) {
-  const speed = panel.querySelector("#flight-speed");
-  const speedLabel = panel.querySelector("#flight-speed-label");
-  const speedButtons = panel.querySelectorAll("[data-speed-step]");
-  const speedValue = panel.querySelector("#flight-speed-value");
-  const speedScale = panel.querySelector("#flight-speed-scale");
-  const speedTrack = speedScale.parentElement;
-  setSettingsArt(speedLabel, speedLabel.textContent, true);
-  const speedMin = Number(speed.min);
-  const speedMax = Number(speed.max);
-  const speedStep = Number(speed.step);
-  const speedMarks = Array.from({ length: (speedMax - speedMin) / speedStep + 1 },
-    () => document.createElement("span"));
-  speedScale.append(...speedMarks);
+  const palette = {
+    Blue: "#67cdff", Mint: "#68ffb5", Gold: "#ffcc55", Red: "#ff605e", Violet: "#be8aff", White: "#ffffff",
+  };
   const keyList = panel.querySelector("#flight-keys");
   const status = panel.querySelector("#flight-key-status");
   const closeButton = panel.querySelector("#settings-close");
@@ -95,7 +86,7 @@ export function createFlightSettings(panel, close) {
   const parkedShip = { launchThrust: 0, speed: 0, maxSpeed: 1, framing: 0 };
   const previewFraming = { modelScale: 1, glyphScale: .61, centerWeight: 0, fitHull: true };
   const bindings = [];
-  const preferences = { speed: 100, movementKeys: new Map(), spaceplane: spaceplaneModels[0] };
+  const preferences = { speed: 100, power: 100, pulseWidth: 100, pulseColor: palette.Blue, actionKeys: new Map(), spaceplane: spaceplaneModels[0] };
   let keys = flightSettingDefaults.flatMap((row) => row.slice(2));
   let listening;
   let previewFrame;
@@ -108,9 +99,16 @@ export function createFlightSettings(panel, close) {
   try {
     const saved = JSON.parse(localStorage.getItem(flightSettingsStorage));
     preferences.spaceplane = spaceplaneModels.find(({ id }) => id === saved?.spaceplane) ?? spaceplaneModels[0];
-    if (Number.isInteger(saved?.speed) && saved.speed >= speedMin && saved.speed <= speedMax
-      && (saved.speed - speedMin) % speedStep === 0) {
-      preferences.speed = saved.speed;
+    if (Object.values(palette).includes(saved?.pulseColor)) preferences.pulseColor = saved.pulseColor;
+    for (const key of ["speed", "power", "pulseWidth"]) {
+      const value = saved?.[key];
+      if (Number.isInteger(value) && value >= 25 && value <= 300 && value % 25 === 0) preferences[key] = value;
+    }
+    // Retain existing movement bindings, including a custom use of Space.
+    if (Array.isArray(saved?.keys) && saved.keys.length === keys.length - 2) {
+      const free = ["Space", "KeyF", ..."QEXZCVBN".split("").map(letter => "Key" + letter)]
+        .filter(code => !saved.keys.includes(code));
+      saved.keys.push(...free.slice(0, 2));
     }
     if (Array.isArray(saved?.keys) && saved.keys.length === keys.length
       && new Set(saved.keys).size === keys.length && saved.keys.every(isFlightKey)) {
@@ -120,27 +118,48 @@ export function createFlightSettings(panel, close) {
     // Settings still work for the current session when storage is unavailable.
   }
 
-  function updateSpeed() {
-    speed.value = preferences.speed;
-    const percent = `${preferences.speed}%`;
-    setSettingsArt(speedValue, percent);
-    speed.setAttribute("aria-valuetext", percent);
-    for (const button of speedButtons) {
-      const limit = Number(button.dataset.speedStep) < 0 ? speedMin : speedMax;
-      button.disabled = preferences.speed === limit;
+  function bindRange(id, key) {
+    const input = panel.querySelector("#" + id);
+    const label = panel.querySelector("#" + id + "-label");
+    const output = panel.querySelector("#" + id + "-value");
+    const scale = panel.querySelector("#" + id + "-scale");
+    const buttons = input.closest(".settings-speed-controls").querySelectorAll("button");
+    setSettingsArt(label, label.textContent, true);
+    const min = Number(input.min), max = Number(input.max);
+    for (let value = min; value <= max; value += Number(input.step)) scale.append(document.createElement("span"));
+    function render() {
+      const percent = input.value + "%";
+      setSettingsArt(output, percent);
+      input.setAttribute("aria-valuetext", percent);
+      const progress = (input.valueAsNumber - min) / (max - min);
+      scale.parentElement.style.setProperty("--speed-position", 100 * progress + "%");
+      buttons[0].disabled = progress === 0;
+      buttons[1].disabled = progress === 1;
     }
-    const progress = (preferences.speed - speedMin) / (speedMax - speedMin);
-    speedTrack.style.setProperty("--speed-position", `${100 * progress}%`);
+    function apply() {
+      preferences[key] = input.valueAsNumber;
+      render();
+      save();
+    }
+    input.value = preferences[key];
+    input.addEventListener("input", apply);
+    for (const button of buttons) {
+      button.addEventListener("click", () => {
+        input.stepUp(Number(button.dataset.speedStep));
+        apply();
+      });
+    }
+    render();
   }
 
   function updateKeys() {
-    preferences.movementKeys.clear();
+    preferences.actionKeys.clear();
     for (const [index, { action, label, button }] of bindings.entries()) {
       const code = keys[index];
       const [symbol, keyName = symbol] = flightKeyNames[code]
         ?? [code.replace(/^(Key|Digit)/, "").replace(/^Numpad/, "Num ")];
       const active = listening === index;
-      preferences.movementKeys.set(code, action);
+      preferences.actionKeys.set(code, action);
       setSettingsArt(button, active ? "?" : symbol.replace(/^Num /, "N"));
       button.setAttribute("aria-label", `${label}, ${index % 2 ? "alternate key" : "primary key"}, ${keyName}`);
       button.setAttribute("aria-pressed", String(active));
@@ -150,7 +169,8 @@ export function createFlightSettings(panel, close) {
   function save() {
     try {
       localStorage.setItem(flightSettingsStorage, JSON.stringify({
-        speed: preferences.speed, keys, spaceplane: preferences.spaceplane.id,
+        speed: preferences.speed, power: preferences.power, pulseWidth: preferences.pulseWidth,
+        pulseColor: preferences.pulseColor, keys, spaceplane: preferences.spaceplane.id,
       }));
     } catch {
       // Keep using the in-memory settings.
@@ -207,18 +227,34 @@ export function createFlightSettings(panel, close) {
     save();
   }, { capture: true });
 
-  function applySpeed() {
-    preferences.speed = speed.valueAsNumber;
-    updateSpeed();
-    save();
+  bindRange("flight-speed", "speed");
+  bindRange("pulse-power", "power");
+  bindRange("pulse-width", "pulseWidth");
+  setSettingsArt(panel.querySelector("#pulse-label"), "Color", true);
+  function applyPulseColor(color) {
+    preferences.pulseColor = color;
+    const style = document.documentElement.style;
+    style.setProperty("--pulse-color", color);
   }
-
-  speed.addEventListener("input", applySpeed);
-  for (const button of speedButtons) {
+  applyPulseColor(preferences.pulseColor);
+  const colors = panel.querySelector("#pulse-colors");
+  for (const [name, color] of Object.entries(palette)) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.title = name;
+    button.setAttribute("aria-label", name);
+    button.setAttribute("aria-pressed", String(preferences.pulseColor === color));
+    button.style.color = color;
+    const orb = document.createElement("span");
+    orb.setAttribute("aria-hidden", "true");
+    orb.textContent = " .:::. \n.:+*+:.\n:+#@#+:\n.:+*+:.\n ':::' ";
+    button.append(orb);
     button.addEventListener("click", () => {
-      speed.stepUp(Number(button.dataset.speedStep));
-      applySpeed();
+      applyPulseColor(color);
+      for (const option of colors.children) option.setAttribute("aria-pressed", String(option === button));
+      save();
     });
+    colors.append(button);
   }
   for (const button of panel.querySelectorAll("[data-ship-step]")) {
     button.addEventListener("click", () => {
@@ -231,7 +267,6 @@ export function createFlightSettings(panel, close) {
     });
   }
   closeButton.addEventListener("click", close);
-  updateSpeed();
   updateKeys();
   updateShip();
 

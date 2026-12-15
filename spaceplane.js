@@ -125,7 +125,9 @@ export const spaceplaneModels = [
 
 // Compile the display meshes once. Rounded surfaces carry vertex normals, while
 // the sharp edges of wings and thermal panels keep their own face normals.
-const hullTriangles = new Map(spaceplaneModels.map(({ mesh }) => {
+const hullTriangles = new WeakMap();
+
+function compileHull(mesh) {
   const indices = new Map();
   const vertices = [];
   const triangles = [];
@@ -161,8 +163,15 @@ const hullTriangles = new Map(spaceplaneModels.map(({ mesh }) => {
       triangles.push({ corners: [corners[0], corners[corner - 1], corners[corner]], hot });
     }
   }
-  return [mesh, { vertices, triangles }];
-}));
+  // Model-local +Z points toward the nose.
+  const nose = vertices.reduce((best, point, i) =>
+    point[2] > vertices[best][2] ? i : best, 0);
+  const hull = { vertices, triangles, nose };
+  hullTriangles.set(mesh, hull);
+  return hull;
+}
+
+for (const { mesh } of spaceplaneModels) compileHull(mesh);
 
 function hexColorChannels(color) {
   return color.slice(1, 7).match(/../g).map((part) => parseInt(part, 16));
@@ -205,11 +214,10 @@ for (const style of Object.values(exhaustStyles)) {
   style.hotColor = hexColorChannels(style.coreColors[0]);
 }
 
-export function createSpaceplane(canvas) {
+export function createSpaceplane(canvas, { batchRows = false, maxPixels = Infinity } = {}) {
   const context = canvas.getContext("2d");
   const raster = typeof OffscreenCanvas === "function" ? new OffscreenCanvas(1, 1) : document.createElement("canvas");
   const ink = raster.getContext("2d", { willReadFrequently: true });
-  const samples = 3;
   let width;
   let height;
   let size;
@@ -221,9 +229,10 @@ export function createSpaceplane(canvas) {
   let hullDepths;
 
   function resize() {
-    const nextDpr = Math.min(window.devicePixelRatio || 1, 2);
     const nextWidth = canvas.clientWidth;
     const nextHeight = canvas.clientHeight;
+    const nextDpr = Math.min(window.devicePixelRatio || 1, 2,
+      Math.max(1, Math.sqrt(maxPixels / (nextWidth * nextHeight))));
     if (dpr === nextDpr && width === nextWidth && height === nextHeight) return;
     dpr = nextDpr;
     width = nextWidth;
@@ -235,7 +244,9 @@ export function createSpaceplane(canvas) {
     grid = asciiGrid(width, height);
   }
 
-  function paintAscii(launchThrust, glyphScale, opacity, exhaustPixels) {
+  function paintAscii(launchThrust, glyphScale, opacity, exhaustPixels, samples, origin) {
+    // Rows are painted top down. Find the first visible hull cell along the nose.
+    let findEdge = Boolean(origin);
     const { cellWidth, cellHeight, font } = grid;
     const pixels = hullPixels;
     const pixelScale = dpr * glyphScale;
@@ -246,7 +257,28 @@ export function createSpaceplane(canvas) {
     context.font = font;
     context.textAlign = "center";
     context.textBaseline = "middle";
+    // A close dish can cover tens of thousands of cells. Draw contiguous
+    // stretches of similar metal in a single run, keeping every ASCII glyph.
+    let run = "";
+    let start, end, runRed, runGreen, runBlue;
+    // Match the font's advance to the grid so long runs do not drift.
+    const group = batchRows && !exhaustPixels;
+    const advance = group ? context.measureText("M").width : cellWidth;
+    const stretch = advance > 0 ? cellWidth / advance : 1;
+    if (group) context.scale(stretch, 1);
+    function flushRun(line) {
+      const x = snap(start * cellWidth);
+      const y = snap(line * cellHeight);
+      const w = snap(end * cellWidth) - x;
+      const h = snap((line + 1) * cellHeight) - y;
+      context.fillStyle = "#000";
+      context.fillRect(x / stretch, y, w / stretch, h);
+      context.fillStyle = `rgb(${runRed}, ${runGreen}, ${runBlue})`;
+      context.fillText(run, (x + w * .5) / stretch, y + h * .54);
+      run = "";
+    }
     for (let row = 0; row < raster.height; row += samples) {
+      const line = firstRow + row / samples;
       for (let col = 0; col < raster.width; col += samples) {
         let alpha = 0;
         let red = 0;
@@ -289,15 +321,39 @@ export function createSpaceplane(canvas) {
         if (!plume && coverage < .055) continue;
         const glyphs = plume ? ".,:;+*" : surfaceGlyphs;
         const column = firstColumn + col / samples;
-        const line = firstRow + row / samples;
+        if (findEdge && !plume && coverage >= .22 &&
+          Math.abs((column + .5) * cellWidth * glyphScale - origin[0]) <= cellWidth * glyphScale) {
+          origin[1] = snap(line * cellHeight) * glyphScale;
+          findEdge = false;
+        }
         // Shade the silhouette with the same coverage-based glyphs as the surface.
         // Use ordered variation in the character grid to break up flat color bands.
         const grain = (((column + 2 * line) % 4) - 1.5) * .023;
         const tone = plume ? lit : Math.max(0, Math.min(1, (.06 + luminance(red, green, blue) / 310) * lit + grain));
         const glyph = glyphs[Math.round(tone * (glyphs.length - 1))];
-        const x = snap(column * cellWidth);
+        if (!plume) {
+          const lift = 19 + 25 * lit;
+          red = red * lit + lift;
+          green = green * lit + lift;
+          blue = blue * lit + lift;
+        }
+        if (group && coverage === 1) {
+          if (run && (end !== column || Math.abs(red - runRed) > 5
+            || Math.abs(green - runGreen) > 5 || Math.abs(blue - runBlue) > 5)) flushRun(line);
+          if (!run) {
+            start = column;
+            runRed = Math.round(red);
+            runGreen = Math.round(green);
+            runBlue = Math.round(blue);
+          }
+          end = column + 1;
+          run += glyph;
+          continue;
+        }
+        if (run) flushRun(line);
+        const x = snap(column * cellWidth) / stretch;
         const y = snap(line * cellHeight);
-        const w = snap((column + 1) * cellWidth) - x;
+        const w = snap((column + 1) * cellWidth) / stretch - x;
         const h = snap((line + 1) * cellHeight) - y;
         if (plume) {
           context.fillStyle = `rgb(${red}, ${green}, ${blue})`;
@@ -314,10 +370,10 @@ export function createSpaceplane(canvas) {
           context.fillStyle = "#000";
           context.fillRect(x, y, w, h);
         }
-        const lift = 19 + 25 * lit;
-        context.fillStyle = `rgb(${red * lit + lift}, ${green * lit + lift}, ${blue * lit + lift})`;
+        context.fillStyle = `rgb(${red}, ${green}, ${blue})`;
         context.fillText(glyph, x + w * .5, y + h * .54);
       }
+      if (run) flushRun(line);
     }
     context.restore();
   }
@@ -359,7 +415,7 @@ export function createSpaceplane(canvas) {
     ink.restore();
   }
 
-  function paintExhaustGlow(launchThrust, modelSize, cellWidth, cellHeight, opacity) {
+  function paintExhaustGlow(launchThrust, modelSize, cellWidth, cellHeight, opacity, samples) {
     context.save();
     context.globalAlpha = opacity * launchThrust * .52;
     context.filter = `blur(${1.25 + Math.min(4, modelSize * .085)}px)`;
@@ -369,10 +425,9 @@ export function createSpaceplane(canvas) {
   }
 
   function draw(flight, project, { model = spaceplaneModels[0], modelScale, glyphScale,
-    viewScale, centerWeight, occluder, fitHull }) {
+    viewScale, centerWeight, occluder, fitHull, samples = 3, opacity = occluder?.visibility ?? 1 }) {
     if (!size) return;
     context.clearRect(0, 0, width, height);
-    const opacity = occluder?.visibility ?? 1;
     if (!project || !opacity) return;
     const launchThrust = flight.launchThrust;
     const [centerX, centerY] = project([0, 0, 0]);
@@ -381,9 +436,10 @@ export function createSpaceplane(canvas) {
     let top = Infinity;
     let bottom = -Infinity;
     // Depth testing at each ASCII subsample keeps intersecting parts in order as the camera rotates.
-    const { vertices, triangles } = hullTriangles.get(model.mesh);
+    const { vertices, triangles, nose } = hullTriangles.get(model.mesh) ?? compileHull(model.mesh);
     const projected = vertices.map((point) => {
       const vertex = project(point);
+      if (!vertex) return;
       const [x, y] = vertex;
       left = Math.min(left, x);
       right = Math.max(right, x);
@@ -391,9 +447,18 @@ export function createSpaceplane(canvas) {
       bottom = Math.max(bottom, y);
       return vertex;
     });
+    if (left === Infinity) return;
     // The asymmetrical hull changes its projected bounds when the camera lags a turn.
     const shiftX = (centerX - (left + right) / 2) * centerWeight;
-    const shiftY = (centerY - (top + bottom) / 2) * centerWeight;
+    let shiftY = (centerY - (top + bottom) / 2) * centerWeight;
+    // Leave room between the silhouette and the cross at high zoom.
+    if (flight.active && centerWeight === 1) {
+      shiftY = Math.max(shiftY, height * .56 - (flight.canvasShift || 0) - top);
+    }
+    if (flight.active) {
+      const [x, y] = projected[nose];
+      flight.pulseOrigin = [x + shiftX, y + shiftY];
+    }
     const power = flight.reversing ? 0 : flight.speed / flight.maxSpeed;
     const thrust = Math.max(power, launchThrust * .72);
     const cellWidth = grid.cellWidth * glyphScale;
@@ -423,7 +488,9 @@ export function createSpaceplane(canvas) {
     const scaleY = samples / cellHeight;
     const offsetX = shiftX * scaleX - firstColumn * samples;
     const offsetY = shiftY * scaleY - firstRow * samples;
-    const screen = projected.map(([x, y, depth]) => [x * scaleX + offsetX, y * scaleY + offsetY, depth]);
+    const screen = projected.map((vertex) => vertex && [
+      vertex[0] * scaleX + offsetX, vertex[1] * scaleY + offsetY, vertex[2],
+    ]);
 
     if (occluder) {
       const { x, y, radius } = occluder;
@@ -445,7 +512,7 @@ export function createSpaceplane(canvas) {
       }
       if (launchThrust > 0) {
         const modelSize = size * (1 - .32 * flight.framing) * modelScale;
-        paintExhaustGlow(launchThrust, modelSize, cellWidth, cellHeight, opacity);
+        paintExhaustGlow(launchThrust, modelSize, cellWidth, cellHeight, opacity, samples);
       }
       exhaustPixels = ink.getImageData(0, 0, raster.width, raster.height).data;
     }
@@ -453,12 +520,15 @@ export function createSpaceplane(canvas) {
     const heat = Math.min(.90, thrust * 1.5);
     const heatShade = (shade) => shade.map((channel, axis) => channel + (style.hotColor[axis] - channel) * heat);
     for (const { corners: [a, b, c], hot } of triangles) {
+      // A close fly-through can put a vertex beyond the projection limit.
+      if (!screen[a.index] || !screen[b.index] || !screen[c.index]) continue;
       const heated = hot && heat > 0;
       paintHullTriangle(hullPixels, hullDepths, raster.width, raster.height,
         screen[a.index], screen[b.index], screen[c.index],
         heated ? heatShade(a.shade) : a.shade, heated ? heatShade(b.shade) : b.shade, heated ? heatShade(c.shade) : c.shade);
     }
-    paintAscii(launchThrust, glyphScale, opacity, exhaustPixels);
+    paintAscii(launchThrust, glyphScale, opacity, exhaustPixels, samples,
+      flight.active ? flight.pulseOrigin : undefined);
     if (occluder) context.restore();
   }
 
