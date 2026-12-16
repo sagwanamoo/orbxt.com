@@ -75,12 +75,25 @@ body { margin: 0; }
 #flight-controls {
   display: none;
   position: absolute;
-  inset: auto max(16px, env(safe-area-inset-right)) var(--footer-clearance) max(16px, env(safe-area-inset-left));
+  --stick-size: clamp(92px, 28vmin, 112px);
+  --stick-inset: clamp(18px, 5.5vmin, 30px);
+  --stick-bottom: var(--footer-clearance);
+  inset: auto max(var(--stick-inset), env(safe-area-inset-right)) var(--stick-bottom)
+    max(var(--stick-inset), env(safe-area-inset-left));
   pointer-events: none;
 }
 
 @media (any-pointer: coarse) {
   #flight-controls:not([hidden]) { display: block; }
+}
+
+@media (orientation: portrait) {
+  #flight-controls {
+    /* Quarter-width stick centers on phones, within thumb reach on tablets. */
+    --stick-size: clamp(92px, 30vw, 124px);
+    --stick-inset: clamp(18px, 25vw - var(--stick-size) / 2, 90px);
+    --stick-bottom: max(var(--footer-clearance), min(108px, 16.5dvh - var(--stick-size) / 2));
+  }
 }
 
 #flight-aim {
@@ -94,62 +107,78 @@ body { margin: 0; }
   pointer-events: none;
 }
 
-#flight-fire {
+#flight-turn {
   position: absolute;
+  bottom: 0;
   right: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  width: clamp(68px, 19vmin, 84px);
-  aspect-ratio: 1;
-  background: #0004;
+  appearance: none;
   border: 0;
-  border-radius: 50%;
-  color: var(--pulse-color, #67cdff);
   padding: 0;
+  text-align: left;
+  color: var(--pulse-color, #67cdff);
+  -webkit-tap-highlight-color: transparent;
+}
+
+#flight-turn .stick-thumb {
+  color: inherit;
+  opacity: .88;
   white-space: pre;
-  font: 650 14px/12px var(--ascii-font);
-  pointer-events: auto;
-  touch-action: none;
-  user-select: none;
-  -webkit-touch-callout: none;
+  font: 650 3.55cqw/2.22cqw var(--ascii-font);
+  text-shadow: 0 0 5px color-mix(in srgb, currentColor 30%, transparent);
 }
 
-#flight-fire:active {
-  background: color-mix(in srgb, currentColor 16%, transparent);
-  text-shadow: 0 0 6px currentColor;
+#flight-turn[data-active] .stick-thumb {
+  opacity: 1;
+  text-shadow: 0 0 7px currentColor;
 }
 
-#flight-stick {
+.flight-joystick {
   position: relative;
-  width: clamp(92px, 28vmin, 112px);
+  width: var(--stick-size);
   aspect-ratio: 1;
   container-type: inline-size;
   border-radius: 50%;
-  background: rgb(0 0 0 / .22);
+  color: #cbdaeb;
+  background: radial-gradient(circle, color-mix(in srgb, currentColor 10%, #000a), #0007 60%, transparent 70%);
   pointer-events: auto;
   touch-action: none;
   user-select: none;
   -webkit-touch-callout: none;
 }
 
-.stick-rim,
+.stick-rim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: .68;
+  font: 600 8cqw/1 var(--ascii-font);
+}
+
+.stick-rim::before {
+  content: "";
+  position: absolute;
+  inset: 9%;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  opacity: .22;
+}
+
+.stick-rim span {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  opacity: .65;
+}
+.stick-rim span:nth-child(12n+1) { font-size: 11cqw; opacity: 1; }
+.flight-joystick[data-active] .stick-rim { opacity: 1; }
+.flight-joystick[data-active] .stick-rim::before { opacity: .48; }
+
 .stick-thumb {
   position: absolute;
   inset: 50% auto auto 50%;
   margin: 0;
   pointer-events: none;
-  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-family: var(--ascii-font);
   font-weight: 650;
-}
-
-.stick-rim {
-  color: rgb(255 255 255 / .46);
-  font-size: 9.6cqw;
-  line-height: 9.1cqw;
-  transform: translate(-50%, -50%);
-}
-
-.stick-thumb {
   color: rgb(255 255 255 / .62);
   font-size: 8px;
   line-height: 7px;
@@ -157,13 +186,13 @@ body { margin: 0; }
   transition: transform 140ms ease-out, color 120ms ease;
 }
 
-#flight-stick[data-active] .stick-thumb {
+.flight-joystick[data-active] .stick-thumb {
   color: rgb(255 255 255 / .84);
   transition: color 120ms ease;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  #flight-stick .stick-thumb { transition: none; }
+  .flight-joystick .stick-thumb { transition: none; }
 }
 
 .site-footer {
@@ -661,7 +690,7 @@ body { margin: 0; }
 @media (pointer: coarse), (max-width: 760px) {
   .settings-open {
     --settings-available-height: calc(100dvh - var(--footer-clearance));
-    --settings-chart-height: clamp(100px, var(--settings-available-height) - 462px, var(--settings-available-height) / 3);
+    --settings-chart-height: clamp(100px, var(--settings-available-height) - 508px, var(--settings-available-height) / 3);
 
   }
 
@@ -704,17 +733,27 @@ body { margin: 0; }
 
   .settings-layout {
     justify-content: center;
-    padding-block: 0;
-    padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
+    padding-block: clamp(10px, 2dvh, 22px) clamp(14px, 2.5dvh, 26px);
+    --panel-inset: clamp(18px, 6vw, 36px);
+    padding-inline: max(var(--panel-inset), env(safe-area-inset-left)) max(var(--panel-inset), env(safe-area-inset-right));
   }
 
   .settings-content { padding: 0; grid-template-columns: minmax(0, 1fr); }
-  .flight-options { grid-template-columns: minmax(0, 1fr); }
+  .flight-options { grid-template-columns: minmax(0, 1fr); gap: clamp(12px, 2dvh, 20px); }
+  /* Keep the complete accessible name, with a short visual label on phones. */
+  #flight-speed-label > [aria-hidden="true"]:not(:last-child) { display: none; }
+  .settings-speed-heading .settings-art > [aria-hidden="true"],
+  #pulse-label > [aria-hidden="true"] { font-size: 3.7px; line-height: 2.9px; }
+  .settings-speed-heading output.settings-art > [aria-hidden="true"] {
+    color: var(--settings-muted);
+    font-size: 3.6px;
+    line-height: 2.8px;
+  }
   .pulse-palette {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     padding: 0;
-    gap: 2px;
+    gap: 6px;
   }
   #pulse-colors {
     display: grid;
@@ -722,6 +761,7 @@ body { margin: 0; }
     width: 100%;
     max-width: none;
   }
+  #pulse-colors button span { font-size: clamp(4px, 14cqw, 6px); }
   #pulse-colors button {
     min-width: 0;
     min-height: 44px;
@@ -730,11 +770,11 @@ body { margin: 0; }
   }
   .settings-speed {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: 56px minmax(0, 1fr);
     align-items: center;
     gap: 10px;
   }
-  .settings-speed-heading { display: grid; gap: 3px; padding: 0; margin: 0; }
+  .settings-speed-heading { display: grid; gap: 6px; padding: 0; margin: 0; }
 
   .settings-button,
   .settings-control-track { min-height: 44px; }

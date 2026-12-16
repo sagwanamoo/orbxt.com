@@ -93,7 +93,15 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
   const touchControls = createFlightControls(controls, updateTouch, (pressed) => {
     touchFiring = pressed;
     updateFire();
+  }, (right, up) => {
+    if (!flight.active || intro) return;
+    advance(performance.now());
+    touchYaw = right;
+    touchPitch = -up;
+    invalidate();
   });
+  let touchYaw = 0, touchPitch = 0;
+  const turning = () => Boolean(touchYaw || touchPitch);
   let touchRight = 0;
   let touchForward = 0;
   let keyboardRight = 0;
@@ -230,6 +238,7 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
     keyboardMoving = false;
     mouseUnlockPending = false;
     touchControls.reset();
+    touchYaw = touchPitch = 0;
     touchRight = 0;
     touchForward = 0;
     movementAim = undefined;
@@ -259,7 +268,7 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
     touchForward = forward;
     const moving = hasTouchInput();
     if (moving) keyboardStart = undefined;
-    if (moving !== wasMoving && keyboardMoving) movementAim = undefined;
+    if (moving !== wasMoving) movementAim = undefined;
     invalidate();
   }
 
@@ -482,6 +491,15 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
     invalidate();
   });
 
+  function lookBy(dx, dy, mouse) {
+    freeLook = true;
+    headingTarget ??= { ...overview };
+    headingTarget.yaw += dx * (mouse ? .008 : .0045);
+    headingTarget.elevation = flightClamp(headingTarget.elevation + dy * (mouse ? .008 : .0043),
+      lookMinElevation, lookMaxElevation);
+    invalidate();
+  }
+
   function pinchSpan() {
     const [first, second] = lookTouches.values();
     return second ? Math.hypot(second.x - first.x, second.y - first.y) : 0;
@@ -492,21 +510,23 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
     const { pointerId: id, clientX: x, clientY: y } = event;
     const touch = event.pointerType === "touch";
     if (touch) {
-      if (drag && !lookTouches.has(drag.id)) return;
+      if ((drag && !lookTouches.has(drag.id)) || lookTouches.size >= 2) return;
       viewport.setPointerCapture(id);
       lookTouches.set(id, { x, y });
-      if (lookTouches.size > 1) {
-        // A pinch keeps both captures and ends the one-finger camera drag.
-        if (drag?.moved) headingTarget = undefined;
+      if (lookTouches.size === 1) {
+        drag = { id, x, y, moved: false, mouse: false };
+      } else {
         drag = undefined;
-        return;
+        headingTarget = undefined;
       }
-    } else if (lookTouches.size) return;
+      return;
+    }
+    if (lookTouches.size) return;
     if (drag) return;
     const mouse = event.pointerType === "mouse";
     if (mouse && mouseLocked()) return;
     if (mouse && keyboardMoving) lockMouse();
-    if (!touch) viewport.setPointerCapture(id);
+    viewport.setPointerCapture(id);
     drag = { id, x, y, moved: false, mouse };
   });
   viewport.addEventListener("pointermove", (event) => {
@@ -522,19 +542,18 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
     const dy = y - drag.y;
     if (!drag.moved && Math.hypot(dx, dy) < 5) return;
     if (!drag.moved) headingTarget = undefined;
-    freeLook = true;
-    headingTarget ??= { ...overview };
-    headingTarget.yaw += dx * (drag.mouse ? .008 : .0045);
-    headingTarget.elevation = flightClamp(headingTarget.elevation + dy * (drag.mouse ? .008 : .0043),
-      lookMinElevation, lookMaxElevation);
+    lookBy(dx, dy, drag.mouse);
     drag.moved = true;
     drag.x = x;
     drag.y = y;
-    invalidate();
   });
   for (const eventName of ["pointerup", "pointercancel", "lostpointercapture"]) {
     viewport.addEventListener(eventName, (event) => {
-      lookTouches.delete(event.pointerId);
+      if (lookTouches.delete(event.pointerId) && lookTouches.size === 1) {
+        const [[id, point]] = lookTouches;
+        drag = { id, ...point, moved: false, mouse: false };
+        return;
+      }
       if (drag?.id !== event.pointerId) return;
       endDrag();
       invalidate();
@@ -570,7 +589,7 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
         : viewScale + difference * (1 - Math.exp(-dt / .062));
     }
     if (dt) movePilot(dt);
-    if (aiming()) {
+    if (aiming() || turning()) {
       course = overview;
       const yaw = shortAngle(course.yaw - hullPose.yaw);
       const pitch = course.elevation - hullPose.elevation;
@@ -591,6 +610,14 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
   }
 
   function movePilot(dt) {
+    if (turning()) {
+      freeLook = false;
+      headingTarget = undefined;
+      course = overview = {
+        yaw: overview.yaw + touchYaw * 2.4 * dt,
+        elevation: flightClamp(overview.elevation + touchPitch * 1.65 * dt, lookMinElevation, lookMaxElevation),
+      };
+    }
     const touchMoving = hasTouchInput();
     const steering = !touchMoving && !keyboardForward && !drag ? keyboardRight : 0;
     const keyboardLateral = keyboardForward ? keyboardRight : 0;
@@ -661,11 +688,13 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
     }
     flight.reversing = reversing;
     backingStraight = straightBack;
-    if (!headingTarget && !drag?.moved) freeLook = false;
+    if (!touchMoving && !headingTarget && !drag?.moved) freeLook = false;
     // Axial movement follows the view each frame. Diagonal movement keeps its reference
     // heading while the chase camera turns to follow it.
-    if (!movementAim || axialInput) movementAim = axialInput ? overview : previousAim;
-    if (!axialInput && manualLook && !independentLook) {
+    // Touch movement stays relative to the camera, including strafing.
+    if (touchMoving) movementAim = overview;
+    else if (!movementAim || axialInput) movementAim = axialInput ? overview : previousAim;
+    if (!touchMoving && !axialInput && manualLook && !independentLook) {
       movementAim = {
         yaw: movementAim.yaw + shortAngle(overview.yaw - previousAim.yaw),
         elevation: flightClamp(movementAim.elevation + overview.elevation - previousAim.elevation, lookMinElevation, lookMaxElevation),
@@ -675,11 +704,13 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
     const right = rightAt(movementAim.yaw);
     const direction = axialInput ? forward.map((part) => reversing ? -part : part)
       : forward.map((part, axis) => (part * forwardInput + right[axis] * rightInput) / inputLength);
-    if (!straightBack) {
+    if (touchMoving) {
+      if (!freeLook) course = overview;
+    } else if (!straightBack) {
       // Lead a backward maneuver with the tail while keeping the nose in the forward hemisphere.
       course = rearPose(reversing ? direction.map((part) => -part) : direction);
     }
-    if (!aiming() && !axialInput && !manualLook && !independentLook) {
+    if (!touchMoving && !aiming() && !axialInput && !manualLook && !independentLook) {
       const target = chaseTarget();
       // Leave some lateral motion visible while both axes are held.
       const diagonal = 2 * Math.abs(rightInput * forwardInput) / inputLength ** 2;
@@ -792,7 +823,7 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
       }
     }
     return Boolean(intro || pendingShot || headingTarget || mouseYaw || mousePitch)
-      || viewScale !== targetViewScale || hullPose !== course || keyboardMoving || hasTouchInput()
+      || viewScale !== targetViewScale || hullPose !== course || keyboardMoving || hasTouchInput() || turning()
       || Boolean(keyboardRight || keyboardTurnRate)
       || Boolean((!drag && !freeLook && bank) || flight.speed || dust);
   }

@@ -423,6 +423,8 @@ export function createAsciiRenderer(canvas, invalidate) {
           }
           const surface = depth ? depth.center + depth.radius * Math.sqrt(Math.max(0, 1 - distance / diskSquared)) : Infinity;
           if (surface >= bodyDepths[index]) {
+            // A foreground disk also occludes distant single-cell markers.
+            if (!depth && distance <= radius * radius) marks[index] = 0;
             bodyTypes[index] = type + 1;
             bodyDepths[index] = surface;
             owners[index] = item.body;
