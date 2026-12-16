@@ -120,16 +120,17 @@ body { margin: 0; }
 }
 
 #flight-turn .stick-thumb {
+  top: 48%;
   color: inherit;
   opacity: .88;
   white-space: pre;
-  font: 650 3.55cqw/2.22cqw var(--ascii-font);
+  font: 700 3.4cqw/2.35cqw var(--ascii-font);
   text-shadow: 0 0 5px color-mix(in srgb, currentColor 30%, transparent);
 }
 
 #flight-turn[data-active] .stick-thumb {
   opacity: 1;
-  text-shadow: 0 0 7px currentColor;
+  text-shadow: 0 0 5px color-mix(in srgb, currentColor 55%, transparent);
 }
 
 .flight-joystick {
@@ -154,23 +155,14 @@ body { margin: 0; }
   font: 600 8cqw/1 var(--ascii-font);
 }
 
-.stick-rim::before {
-  content: "";
-  position: absolute;
-  inset: 9%;
-  border-radius: 50%;
-  border: 1px solid currentColor;
-  opacity: .22;
-}
-
 .stick-rim span {
   position: absolute;
   transform: translate(-50%, -50%);
   opacity: .65;
 }
-.stick-rim span:nth-child(12n+1) { font-size: 11cqw; opacity: 1; }
+.stick-rim span:nth-child(8n+1) { font-size: 9cqw; opacity: 1; }
 .flight-joystick[data-active] .stick-rim { opacity: 1; }
-.flight-joystick[data-active] .stick-rim::before { opacity: .48; }
+
 
 .stick-thumb {
   position: absolute;
@@ -186,13 +178,36 @@ body { margin: 0; }
   transition: transform 140ms ease-out, color 120ms ease;
 }
 
+/* Let the pad follow the thumb without moving the touch target. */
+.stick-thumb::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  top: 50%;
+  width: 58cqw;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 35%, color-mix(in srgb, currentColor 15%, #07090dc9), #080a0ed9);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 22%, transparent);
+  transform: translate(-50%, -50%);
+  transition: transform 110ms ease-out, box-shadow 110ms ease-out;
+}
+
+#flight-turn .stick-thumb::before { top: calc(50% + 2cqw); }
+
+.flight-joystick[data-active] .stick-thumb::before {
+  transform: translate(-50%, -50%) scale(.93);
+  box-shadow: inset 0 0 0 1px currentColor, 0 0 10px color-mix(in srgb, currentColor 24%, transparent);
+}
+
 .flight-joystick[data-active] .stick-thumb {
   color: rgb(255 255 255 / .84);
   transition: color 120ms ease;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .flight-joystick .stick-thumb { transition: none; }
+  .flight-joystick .stick-thumb, .stick-thumb::before { transition: none; }
 }
 
 .site-footer {

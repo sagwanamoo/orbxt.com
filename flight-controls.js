@@ -6,12 +6,12 @@ export function createFlightControls(container, onInput, onFire, onTurn) {
   const rim = document.createElement("span");
   rim.className = "stick-rim";
   rim.setAttribute("aria-hidden", "true");
-  for (let i = 0; i < 48; i++) {
+  for (let i = 0; i < 32; i++) {
     const tick = document.createElement("span");
-    const angle = Math.PI * i / 24;
+    const angle = Math.PI * i / 16;
     tick.style.left = (50 + 47 * Math.cos(angle)) + "%";
     tick.style.top = (50 + 47 * Math.sin(angle)) + "%";
-    tick.textContent = i % 12 === 0 ? "+" : i % 3 === 0 ? ":" : "·";
+    tick.textContent = i % 8 === 0 ? "+" : "·";
     rim.append(tick);
   }
   stick.prepend(rim);
