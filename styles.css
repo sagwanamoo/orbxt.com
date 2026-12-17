@@ -116,6 +116,8 @@ body { margin: 0; }
 #flight-fire {
   position: absolute;
   width: calc(var(--stick-size) * .65);
+  height: calc(var(--stick-size) * .65);
+  min-height: 0;
   bottom: calc(var(--stick-size) + clamp(8px, 1.6dvh, 16px));
   right: var(--fire-offset, calc(var(--stick-size) * .175));
   appearance: none;
@@ -130,9 +132,19 @@ body { margin: 0; }
   top: 48%;
   color: inherit;
   opacity: .88;
-  white-space: pre;
-  font: 700 4.6cqw/3.2cqw var(--ascii-font);
+  /* Size the whole ASCII grid, independent of browser minimum font sizes. */
+  width: 42%;
+  height: 51.2%;
+  overflow: visible;
+  fill: currentColor;
+  text-size-adjust: none;
+  -webkit-text-size-adjust: none;
   text-shadow: 0 1px 3px #000, 0 0 5px color-mix(in srgb, currentColor 30%, transparent);
+}
+
+#flight-fire text {
+  font: 700 46px var(--ascii-font);
+  white-space: pre;
 }
 
 #flight-fire[data-active] .stick-thumb {
