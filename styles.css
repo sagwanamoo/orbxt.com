@@ -89,10 +89,10 @@ body { margin: 0; }
 
 @media (orientation: portrait) {
   #flight-controls {
-    /* Quarter-width stick centers on phones, within thumb reach on tablets. */
-    --stick-size: clamp(92px, 30vw, 124px);
-    --stick-inset: clamp(18px, 25vw - var(--stick-size) / 2, 90px);
-    --stick-bottom: max(var(--footer-clearance), min(108px, 16.5dvh - var(--stick-size) / 2));
+    --stick-size: clamp(90px, 27vw, 120px);
+    --stick-inset: clamp(16px, 19vw - var(--stick-size) / 2, 90px);
+    --stick-bottom: max(var(--footer-clearance), min(108px, 16dvh - var(--stick-size) / 2));
+    --fire-offset: 0px;
   }
 }
 
@@ -111,6 +111,13 @@ body { margin: 0; }
   position: absolute;
   bottom: 0;
   right: 0;
+}
+
+#flight-fire {
+  position: absolute;
+  width: calc(var(--stick-size) * .65);
+  bottom: calc(var(--stick-size) + clamp(8px, 1.6dvh, 16px));
+  right: var(--fire-offset, calc(var(--stick-size) * .175));
   appearance: none;
   border: 0;
   padding: 0;
@@ -119,18 +126,18 @@ body { margin: 0; }
   -webkit-tap-highlight-color: transparent;
 }
 
-#flight-turn .stick-thumb {
+#flight-fire .stick-thumb {
   top: 48%;
   color: inherit;
   opacity: .88;
   white-space: pre;
-  font: 700 3.4cqw/2.35cqw var(--ascii-font);
-  text-shadow: 0 0 5px color-mix(in srgb, currentColor 30%, transparent);
+  font: 700 4.6cqw/3.2cqw var(--ascii-font);
+  text-shadow: 0 1px 3px #000, 0 0 5px color-mix(in srgb, currentColor 30%, transparent);
 }
 
-#flight-turn[data-active] .stick-thumb {
+#flight-fire[data-active] .stick-thumb {
   opacity: 1;
-  text-shadow: 0 0 5px color-mix(in srgb, currentColor 55%, transparent);
+  text-shadow: 0 1px 3px #000, 0 0 5px color-mix(in srgb, currentColor 55%, transparent);
 }
 
 .flight-joystick {
@@ -139,8 +146,7 @@ body { margin: 0; }
   aspect-ratio: 1;
   container-type: inline-size;
   border-radius: 50%;
-  color: #cbdaeb;
-  background: radial-gradient(circle, color-mix(in srgb, currentColor 10%, #000a), #0007 60%, transparent 70%);
+  background: transparent;
   pointer-events: auto;
   touch-action: none;
   user-select: none;
@@ -163,7 +169,6 @@ body { margin: 0; }
 .stick-rim span:nth-child(8n+1) { font-size: 9cqw; opacity: 1; }
 .flight-joystick[data-active] .stick-rim { opacity: 1; }
 
-
 .stick-thumb {
   position: absolute;
   inset: 50% auto auto 50%;
@@ -171,34 +176,12 @@ body { margin: 0; }
   pointer-events: none;
   font-family: var(--ascii-font);
   font-weight: 650;
-  color: rgb(255 255 255 / .62);
+  color: rgb(255 255 255 / .75);
+  text-shadow: 0 1px 3px #000;
   font-size: 8px;
   line-height: 7px;
   transform: translate(calc(-50% + var(--stick-x, 0px)), calc(-50% + var(--stick-y, 0px)));
   transition: transform 140ms ease-out, color 120ms ease;
-}
-
-/* Let the pad follow the thumb without moving the touch target. */
-.stick-thumb::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  left: 50%;
-  top: 50%;
-  width: 58cqw;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: radial-gradient(circle at 50% 35%, color-mix(in srgb, currentColor 15%, #07090dc9), #080a0ed9);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 22%, transparent);
-  transform: translate(-50%, -50%);
-  transition: transform 110ms ease-out, box-shadow 110ms ease-out;
-}
-
-#flight-turn .stick-thumb::before { top: calc(50% + 2cqw); }
-
-.flight-joystick[data-active] .stick-thumb::before {
-  transform: translate(-50%, -50%) scale(.93);
-  box-shadow: inset 0 0 0 1px currentColor, 0 0 10px color-mix(in srgb, currentColor 24%, transparent);
 }
 
 .flight-joystick[data-active] .stick-thumb {
@@ -207,7 +190,7 @@ body { margin: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .flight-joystick .stick-thumb, .stick-thumb::before { transition: none; }
+  .flight-joystick .stick-thumb { transition: none; }
 }
 
 .site-footer {
