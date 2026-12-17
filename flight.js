@@ -71,6 +71,7 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
   const held = new Set();
   const lookTouches = new Map();
   const controls = viewport.querySelector("#flight-controls");
+  const portraitTouch = matchMedia("(any-pointer: coarse) and (orientation: portrait)");
   const mouseAvailable = matchMedia("(any-pointer: fine)");
   const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const fireKeys = new Set();
@@ -268,6 +269,12 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
     touchForward = forward;
     const moving = hasTouchInput();
     if (moving) keyboardStart = undefined;
+    // Commit the visible heading when the stick leaves its dead zone.
+    if (moving && !wasMoving && !drag?.moved) {
+      freeLook = false;
+      headingTarget = undefined;
+      course = overview;
+    }
     if (moving !== wasMoving) movementAim = undefined;
     invalidate();
   }
@@ -625,8 +632,8 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
     const forwardInput = touchMoving ? touchForward : keyboardForward;
     const inputLength = Math.hypot(rightInput, forwardInput);
     const moving = inputLength >= 1e-6;
-    const reversing = moving && forwardInput < 0;
     const axialInput = Math.abs(rightInput) <= inputLength * .025;
+    const reversing = moving && forwardInput < 0 && (!touchMoving || axialInput || aiming() || turning());
     const straightAhead = moving && !reversing && axialInput;
     const straightBack = reversing && axialInput;
     const previousAim = overview;
@@ -688,10 +695,10 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
     }
     flight.reversing = reversing;
     backingStraight = straightBack;
-    if (!touchMoving && !headingTarget && !drag?.moved) freeLook = false;
+    if (!headingTarget && !drag?.moved) freeLook = false;
     // Axial movement follows the view each frame. Diagonal movement keeps its reference
     // heading while the chase camera turns to follow it.
-    // Touch movement stays relative to the camera, including strafing.
+    // Keep touch input camera-relative even as the hull turns toward travel.
     if (touchMoving) movementAim = overview;
     else if (!movementAim || axialInput) movementAim = axialInput ? overview : previousAim;
     if (!touchMoving && !axialInput && manualLook && !independentLook) {
@@ -705,7 +712,8 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
     const direction = axialInput ? forward.map((part) => reversing ? -part : part)
       : forward.map((part, axis) => (part * forwardInput + right[axis] * rightInput) / inputLength);
     if (touchMoving) {
-      if (!freeLook) course = overview;
+      // Straight reverse stays tail-first. Sideways and diagonal travel lead with the nose.
+      if (!freeLook) course = axialInput ? overview : rearPose(direction);
     } else if (!straightBack) {
       // Lead a backward maneuver with the tail while keeping the nose in the forward hemisphere.
       course = rearPose(reversing ? direction.map((part) => -part) : direction);
@@ -767,7 +775,7 @@ export function createFlight(viewport, scene, invalidate, modeChanged, preferenc
       const up = flightCross(right, forward);
       const size = modelPixels * viewScale / view.scale;
       const origin = view.origin;
-      let foregroundOffset = viewport.clientHeight * .18 * pilotView;
+      let foregroundOffset = viewport.clientHeight * (portraitTouch.matches ? .10 : .18) * pilotView;
       if (!intro) {
         const toProbe = voyagerPosition.map((part, axis) => part - origin[axis]);
         const distance = Math.max(.001, Math.hypot(...toProbe));
